@@ -7,10 +7,10 @@ import { useStore } from "@/lib/store";
 import {
   Building2, User, CheckCircle2, ArrowRight, ArrowLeft,
   Sparkles, Shield, AlertCircle, Eye, EyeOff, Store,
-  Check, Phone, Mail, MapPin, Layers, Lock, Sun, Moon, Info
+  Check, Phone, Mail, MapPin, Layers, Lock, Sun, Moon, Info,
+  Crown, X,
 } from "lucide-react";
 import { LogoIcon } from "@/components/ui/Logo";
-import type { BusinessType } from "@/types";
 
 export default function DaftarPage() {
   const router = useRouter();
@@ -22,6 +22,7 @@ export default function DaftarPage() {
   const [dark, setDark] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [showTermsModal, setShowTermsModal] = useState(false);
 
   // Sync dark mode
   useEffect(() => {
@@ -58,7 +59,6 @@ export default function DaftarPage() {
   const [isSlugEditedManually, setIsSlugEditedManually] = useState(false);
   const [slugStatus, setSlugStatus] = useState<{ available: boolean; message: string } | null>(null);
   const [businessType, setBusinessType] = useState("Kuliner & F&B");
-  const [businessTypeSystem, setBusinessTypeSystem] = useState<BusinessType>("dagang");
   const [cityProvince, setCityProvince] = useState("");
   const [address, setAddress] = useState("");
   const [businessPhone, setBusinessPhone] = useState("");
@@ -254,9 +254,9 @@ export default function DaftarPage() {
         slug: slug.trim().toLowerCase(),
         businessType,
         businessSettings: {
-          businessType: businessTypeSystem,
+          businessType: "dagang",
           useStock: true,
-          useProduction: businessTypeSystem === "produksi",
+          useProduction: false,
           useShipping: true,
           useCredit: true,
           defaultShopeeFeePct: 7.5,
@@ -508,46 +508,6 @@ export default function DaftarPage() {
                 </div>
               </div>
 
-              {/* Tipe Usaha Sistem */}
-              <div>
-                <label className="block text-xs font-semibold mb-2 text-[hsl(var(--foreground))]">
-                  Tipe Usaha <span className="text-red-500">*</span>
-                  <span className="ml-2 text-[11px] font-normal text-[hsl(var(--muted-fg))]">
-                    — menentukan fitur aktif (stok, produksi, pengiriman)
-                  </span>
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  {([
-                    { value: "dagang", label: "Produk Jadi (Reseller)", icon: "🛍️", desc: "Beli dan jual barang jadi siap edar. Stok & persediaan aktif." },
-                    { value: "produksi", label: "Produksi Sendiri (Olahan)", icon: "🌾", desc: "Buat produk dari bahan baku. Resep & racikan aktif." },
-                  ] as const).map((t) => (
-                    <button
-                      key={t.value}
-                      type="button"
-                      onClick={() => setBusinessTypeSystem(t.value)}
-                      className={`relative p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
-                        businessTypeSystem === t.value
-                          ? "border-blue-500 bg-blue-50 dark:bg-blue-950/40"
-                          : "border-[hsl(var(--border))] hover:border-blue-300 bg-[hsl(var(--background))]"
-                      }`}
-                    >
-                      {businessTypeSystem === t.value && (
-                        <span className="absolute top-2 right-2 w-4 h-4 rounded-full bg-blue-500 flex items-center justify-center">
-                          <Check className="w-2.5 h-2.5 text-white" />
-                        </span>
-                      )}
-                      <div className="text-xl mb-1.5">{t.icon}</div>
-                      <div className={`text-xs font-bold ${businessTypeSystem === t.value ? "text-blue-700 dark:text-blue-300" : "text-[hsl(var(--foreground))]"}`}>
-                        {t.label}
-                      </div>
-                      <div className="text-[10px] text-[hsl(var(--muted-fg))] mt-0.5 leading-snug">
-                        {t.desc}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               {/* Alamat Usaha (Opsional) */}
               <div>
                 <label className="block text-xs font-semibold mb-1.5 text-[hsl(var(--foreground))]">
@@ -635,7 +595,7 @@ export default function DaftarPage() {
                     type="text"
                     value={ownerName}
                     onChange={(e) => handleOwnerNameChange(e.target.value)}
-                    placeholder="Contoh: Lisnuy / Budi Prasetyo"
+                    placeholder="Contoh: Budi Santoso"
                     className={`w-full px-3.5 py-2.5 rounded-xl border bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 transition-all ${
                       step2Errors.ownerName
                         ? "border-red-500 focus:ring-red-500/30"
@@ -660,7 +620,7 @@ export default function DaftarPage() {
                       type="text"
                       value={username}
                       onChange={(e) => handleUsernameChange(e.target.value)}
-                      placeholder="lisnuy"
+                      placeholder="budi"
                       className="w-full px-3.5 py-2.5 text-sm font-mono bg-transparent focus:outline-none"
                     />
                     <span className="inline-flex items-center px-3 py-2 bg-[hsl(var(--muted))]/60 border-l border-[hsl(var(--border))] text-xs font-mono font-semibold text-blue-600 dark:text-blue-400 select-none shrink-0">
@@ -823,7 +783,18 @@ export default function DaftarPage() {
                     className="mt-1 rounded text-blue-600 focus:ring-blue-500"
                   />
                   <span className="text-xs text-[hsl(var(--muted-fg))] leading-relaxed">
-                    Saya menyetujui <span className="text-blue-600 font-semibold">Syarat & Ketentuan</span> serta Kebijakan Privasi sistem internal Usaha.in.
+                    Saya menyetujui{" "}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        setShowTermsModal(true);
+                      }}
+                      className="text-blue-600 dark:text-blue-400 font-semibold hover:underline cursor-pointer"
+                    >
+                      Syarat &amp; Ketentuan
+                    </button>{" "}
+                    serta Kebijakan Privasi sistem internal Usaha.in.
                   </span>
                 </label>
                 {step2Errors.agreeTerms && (
@@ -958,7 +929,10 @@ export default function DaftarPage() {
                   </div>
                   <div>
                     <span className="text-[hsl(var(--muted-fg))]">Hak Akses:</span>
-                    <p className="font-semibold text-amber-600 dark:text-amber-400">👑 Owner (Akses Penuh)</p>
+                    <p className="font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5 mt-0.5">
+                      <Crown className="w-3.5 h-3.5 shrink-0" />
+                      Pemilik Usaha (Akses Penuh)
+                    </p>
                   </div>
                 </div>
               </div>
@@ -994,7 +968,7 @@ export default function DaftarPage() {
                 ) : (
                   <>
                     <span>Buat Akun UMKM</span>
-                    <Sparkles className="w-4 h-4" />
+                    <ArrowRight className="w-4 h-4" />
                   </>
                 )}
               </button>
@@ -1002,6 +976,54 @@ export default function DaftarPage() {
           </div>
         )}
       </main>
+
+      {/* Terms Modal */}
+      {showTermsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          onClick={() => setShowTermsModal(false)}
+        >
+          <div
+            className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4 animate-fade-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-3">
+              <h2 className="font-bold text-base">Syarat &amp; Ketentuan Sistem Internal Usaha.in</h2>
+              <button
+                type="button"
+                onClick={() => setShowTermsModal(false)}
+                className="p-1.5 rounded-lg hover:bg-[hsl(var(--muted))] text-[hsl(var(--muted-fg))]"
+                aria-label="Tutup syarat dan ketentuan"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="text-xs text-[hsl(var(--muted-fg))] space-y-2.5 leading-relaxed">
+              <p>
+                1. <strong className="text-[hsl(var(--foreground))]">Penggunaan Internal UMKM:</strong> Usaha.in adalah sistem pencatatan operasional dan keuangan internal milik masing-masing UMKM.
+              </p>
+              <p>
+                2. <strong className="text-[hsl(var(--foreground))]">Kerahasiaan Data:</strong> Data transaksi, produk, stok, dan akun tim tersimpan secara terisolasi pada penyimpanan workspace Anda.
+              </p>
+              <p>
+                3. <strong className="text-[hsl(var(--foreground))]">Tanggung Jawab Akun:</strong> Pemilik Usaha bertanggung jawab mengatur hak akses karyawan dan menjaga kerahasiaan kata sandi akun masing-masing.
+              </p>
+            </div>
+            <div className="pt-2 border-t border-[hsl(var(--border))] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAgreeTerms(true);
+                  setShowTermsModal(false);
+                }}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Saya Mengerti &amp; Setuju
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="border-t border-[hsl(var(--border))] bg-[hsl(var(--card))] py-6 text-xs text-[hsl(var(--muted-fg))] text-center">

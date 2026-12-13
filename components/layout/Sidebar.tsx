@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   ShoppingCart,
   Package,
+  Boxes,
   Receipt,
   CreditCard,
   Truck,
@@ -25,6 +26,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Crown,
 } from "lucide-react";
 import { LogoIcon } from "@/components/ui/Logo";
 import type { ModuleKey } from "@/types";
@@ -77,8 +79,15 @@ const NAV_GROUPS: NavGroup[] = [
         requiresShipping: true,
       },
       {
+        key: "stok",
+        label: "Stok",
+        href: "/stok",
+        icon: <Boxes className="w-4 h-4" />,
+        requiresStock: true,
+      },
+      {
         key: "produk",
-        label: "Produk dan Stok",
+        label: "Produk",
         href: "/produk",
         icon: <Package className="w-4 h-4" />,
         requiresStock: true,
@@ -164,6 +173,7 @@ export function Sidebar() {
   const activeTenant = getActiveTenant();
   const rawOrders = useStore((s) => s.orders);
   const rawProducts = useStore((s) => s.products);
+  const allRawMaterials = useStore((s) => s.rawMaterials);
   const activeTenantId = useStore((s) => s.activeTenantId);
 
   const pendingShipments = useMemo(() => {
@@ -190,9 +200,16 @@ export function Sidebar() {
     ).length;
   }, [rawProducts, activeTenantId]);
 
+  const lowMaterialCount = useMemo(() => {
+    return (allRawMaterials ?? []).filter(
+      (m) => m.tenantId === activeTenantId && m.stock <= m.minStock
+    ).length;
+  }, [allRawMaterials, activeTenantId]);
+
   function getItemBadge(key: string): number {
     if (key === "pengiriman") return pendingShipments;
     if (key === "pembayaran") return overdueBills;
+    if (key === "stok") return lowMaterialCount;
     if (key === "produk") return lowStockCount;
     return 0;
   }
@@ -260,8 +277,10 @@ export function Sidebar() {
   }
 
   function isActive(item: NavItem): boolean {
-    if (item.href === "/dashboard") return pathname === "/dashboard";
-    return pathname.startsWith(item.href);
+    if (item.href === "/dashboard" || item.href === "/tim") {
+      return pathname === item.href;
+    }
+    return pathname === item.href || pathname.startsWith(`${item.href}/`);
   }
 
   const renderSidebarContent = (isMobile: boolean = false) => {
@@ -446,8 +465,15 @@ export function Sidebar() {
                   <div className="text-xs font-semibold text-white truncate leading-tight">
                     {user?.name ?? "Pengguna"}
                   </div>
-                  <div className="text-[10px] text-white/50 truncate leading-tight mt-0.5">
-                    {user?.isOwner ? "👑 Pemilik Usaha" : (user?.template || "Karyawan")}
+                  <div className="text-[10px] text-white/50 truncate leading-tight mt-0.5 flex items-center gap-1">
+                    {user?.isOwner ? (
+                      <>
+                        <Crown className="w-3 h-3 text-amber-400 shrink-0" />
+                        <span>Pemilik Usaha</span>
+                      </>
+                    ) : (
+                      <span>{user?.template || "Karyawan"}</span>
+                    )}
                   </div>
                 </div>
               )}

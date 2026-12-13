@@ -4,17 +4,68 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageIntro } from "@/components/ui/PageIntro";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Hint } from "@/components/ui/Hint";
+import { NumberInput } from "@/components/ui/NumberInput";
 import { usePermission } from "@/hooks/usePermission";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useStore } from "@/lib/store";
-import { formatRp, formatDate } from "@/lib/finance";
+import { formatRp, formatDate, calcCashPosition } from "@/lib/finance";
 import { redirect } from "next/navigation";
 import { useState, useMemo } from "react";
 import type { ExpenseItem } from "@/types";
 import {
   Plus, X, AlertTriangle, CheckCircle2, Clock,
-  TrendingDown, Wallet, CreditCard, Crown, Package, Boxes, Sparkles,
+  TrendingDown, Wallet, CreditCard, Crown, Package, Boxes,
 } from "lucide-react";
+
+type DraftExpenseItem = ExpenseItem & { isCustomUnit?: boolean };
+
+const STOCK_UNIT_GROUPS = [
+  {
+    label: "Satuan Hitungan / Umum",
+    options: [
+      { value: "pcs", label: "pcs (buah/biji)" },
+      { value: "pasang", label: "pasang" },
+      { value: "set", label: "set" },
+      { value: "pack", label: "pack / bungkus" },
+      { value: "box", label: "box / dus" },
+      { value: "botol", label: "botol" },
+      { value: "kaleng", label: "kaleng" },
+      { value: "sachet", label: "sachet" },
+      { value: "butir", label: "butir" },
+      { value: "lusin", label: "lusin (12 pcs)" },
+      { value: "kodi", label: "kodi (20 pcs)" },
+    ],
+  },
+  {
+    label: "Satuan Berat",
+    options: [
+      { value: "gram", label: "gram (g)" },
+      { value: "kg", label: "kg" },
+      { value: "ons", label: "ons" },
+    ],
+  },
+  {
+    label: "Satuan Cairan / Volume",
+    options: [
+      { value: "ml", label: "ml / cc" },
+      { value: "liter", label: "liter (L)" },
+    ],
+  },
+  {
+    label: "Satuan Panjang & Bahan",
+    options: [
+      { value: "roll", label: "roll / gulung" },
+      { value: "meter", label: "meter (m)" },
+      { value: "cm", label: "cm" },
+      { value: "yard", label: "yard" },
+      { value: "lembar", label: "lembar" },
+    ],
+  },
+] as const;
+
+const PRESET_STOCK_UNITS = new Set<string>(
+  STOCK_UNIT_GROUPS.flatMap((g) => g.options.map((o) => o.value))
+);
 
 // ============================================================
 // Helpers
@@ -64,12 +115,26 @@ function BudgetIndicator({ used, limit }: { used: number; limit: number }) {
 
 function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; isPrive?: boolean }) {
   const rawProducts = useStore((s) => s.products);
-  const rawMaterials = useStore((s) => s.rawMaterials ?? []);
+  const allRawMaterials = useStore((s) => s.rawMaterials);
+  const rawOrders = useStore((s) => s.orders);
+  const rawExpenses = useStore((s) => s.expenses);
+  const getActiveTenant = useStore((s) => s.getActiveTenant);
+  const activeTenant = getActiveTenant();
   const activeTenantId = useStore((s) => s.activeTenantId);
   const products = useMemo(
     () => rawProducts.filter((p) => p.tenantId === activeTenantId),
     [rawProducts, activeTenantId]
   );
+  const rawMaterials = useMemo(
+    () => (allRawMaterials ?? []).filter((m) => m.tenantId === activeTenantId),
+    [allRawMaterials, activeTenantId]
+  );
+  const kasTersedia = useMemo(() => {
+    const tenantOrders = rawOrders.filter((o) => o.tenantId === activeTenantId);
+    const tenantExpenses = rawExpenses.filter((e) => e.tenantId === activeTenantId);
+    const initialCash = activeTenant?.businessSettings?.initialCash ?? 0;
+    return calcCashPosition(tenantOrders, tenantExpenses, Date.now(), initialCash).kasEst;
+  }, [rawOrders, rawExpenses, activeTenantId, activeTenant]);
   const expenseCategories = useStore((s) => s.expenseCategories);
   const budgets = useStore((s) => s.budgets);
   const addExpense = useStore((s) => s.addExpense);
@@ -89,11 +154,25 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
     note: "",
   });
 
-  const [items, setItems] = useState<ExpenseItem[]>([]);
-  const [stockType, setStockType] = useState<"dagang" | "produksi" | "kemasan">("dagang");
+  const [items, setItems] = useState<DraftExpenseItem[]>([]);
   const [showBudgetWarning, setShowBudgetWarning] = useState(false);
   const [budgetExceedReason, setBudgetExceedReason] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // Gabungkan saran nama dari katalog produk & persediaan bahan (non-kemasan) milik tenant aktif
+  const stockSuggestions = useMemo(() => {
+    const names = new Map<string, string>();
+    products.forEach((p) => {
+      if (p.name?.trim()) names.set(p.name.trim().toLowerCase(), p.name.trim());
+    });
+    rawMaterials.forEach((m) => {
+      if (m.category !== "kemasan" && m.name?.trim()) {
+        const key = m.name.trim().toLowerCase();
+        if (!names.has(key)) names.set(key, m.name.trim());
+      }
+    });
+    return Array.from(names.values());
+  }, [products, rawMaterials]);
 
   const selectedCat = expenseCategories.find((c) => c.id === form.categoryId);
   const isKemasanCategory = Boolean(
@@ -104,8 +183,6 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
   const isStockRelated = Boolean(
     selectedCat?.isStockRelated ||
     selectedCat?.stockKind ||
-    selectedCat?.id === "cat-belanja-dagang" ||
-    selectedCat?.id === "cat-belanja-bahan" ||
     selectedCat?.id === "cat-belanja-stok" ||
     isKemasanCategory
   );
@@ -113,8 +190,8 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
   const budgetLimit = budgets[form.categoryId] ?? 0;
   const usedBudget = getExpenseSumByCategory(form.categoryId);
 
-  function addStockItem(typeOverride?: "dagang" | "produksi" | "kemasan") {
-    const type = typeOverride ?? (isKemasanCategory ? "kemasan" : stockType);
+  function addStockItem(typeOverride?: "dagang" | "kemasan") {
+    const type = typeOverride ?? (isKemasanCategory ? "kemasan" : "dagang");
     if (type === "kemasan") {
       setItems((prev) => [
         ...prev,
@@ -130,21 +207,6 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
           totalCost: 0,
         },
       ]);
-    } else if (type === "produksi") {
-      setItems((prev) => [
-        ...prev,
-        {
-          kind: "produksi",
-          target: "produksi",
-          productName: "",
-          packageQty: 1,
-          packageUnitSize: 1000,
-          unit: "gram",
-          qty: 1000,
-          unitCost: 0,
-          totalCost: 0,
-        },
-      ]);
     } else {
       setItems((prev) => [
         ...prev,
@@ -153,15 +215,19 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
           target: "dagang",
           productId: "",
           productName: "",
+          packageQty: 1,
+          packageUnitSize: 1,
+          unit: "pcs",
           qty: 1,
           unitCost: 0,
           totalCost: 0,
+          isCustomUnit: false,
         },
       ]);
     }
   }
 
-  function updateItem(idx: number, updates: Partial<ExpenseItem>) {
+  function updateItem(idx: number, updates: Partial<DraftExpenseItem>) {
     setErrors((prev) => {
       if (!prev.items && !prev.amount) return prev;
       const next = { ...prev };
@@ -176,16 +242,13 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
     setItems((prev) => prev.filter((_, i) => i !== idx));
   }
 
-  // Active items based on current category and stockType
+  // Active items based on current category
   const activeItems = useMemo(() => {
     if (isKemasanCategory) {
       return items.filter((it) => it.kind === "kemasan");
     }
-    if (stockType === "produksi") {
-      return items.filter((it) => it.kind === "produksi");
-    }
-    return items.filter((it) => it.kind === "dagang" || !it.kind);
-  }, [items, isKemasanCategory, stockType]);
+    return items.filter((it) => it.kind !== "kemasan");
+  }, [items, isKemasanCategory]);
 
   // Auto-calculate amount from active items
   const itemsTotal = activeItems.reduce((s, it) => {
@@ -193,6 +256,8 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
     return s + it.qty * it.unitCost;
   }, 0);
   const effectiveAmount = isStockRelated && activeItems.length > 0 ? itemsTotal : form.amount;
+  const requiresCashNow = isPrive || form.paid;
+  const isCashInsufficient = requiresCashNow && effectiveAmount > 0 && effectiveAmount > kasTersedia;
 
   function validate() {
     const errs: Record<string, string> = {};
@@ -201,25 +266,24 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
     if (isStockRelated && activeItems.length === 0) {
       errs.items = isKemasanCategory
         ? "Tambahkan minimal satu kemasan yang dibeli."
-        : stockType === "produksi"
-        ? "Tambahkan minimal satu bahan mentah yang dibeli."
-        : "Tambahkan minimal satu produk jadi yang dibeli.";
+        : "Tambahkan minimal satu barang atau bahan yang dibeli.";
     }
     if (isStockRelated && activeItems.some((item) => {
-      if (item.kind === "kemasan") {
-        return !item.productName?.trim() || (item.packageQty ?? 0) <= 0 || (item.totalCost ?? 0) <= 0;
-      }
-      if (item.kind === "produksi") {
-        return !item.productName?.trim() || (item.packageQty ?? 0) <= 0 || (item.totalCost ?? 0) <= 0;
-      }
-      return !item.productName?.trim() || item.qty <= 0 || (item.totalCost ?? 0) <= 0;
+      const hasQty = (item.packageQty ?? 0) > 0 && (item.packageUnitSize ?? 0) > 0;
+      const hasUnit = Boolean(item.unit?.trim());
+      return !item.productName?.trim() || !hasQty || !hasUnit || (item.totalCost ?? 0) <= 0;
     })) {
-      errs.items = "Lengkapi nama, jumlah, dan total bayar untuk semua item belanja.";
+      errs.items = "Lengkapi nama, jumlah beli, isi/kemasan, satuan, dan total bayar untuk semua item.";
     }
     if (effectiveAmount <= 0) {
       errs.amount = isStockRelated
         ? "Total belanja harus lebih dari Rp0."
         : "Nominal pengeluaran harus lebih dari Rp0.";
+    }
+    if (requiresCashNow && effectiveAmount > kasTersedia) {
+      errs.cash = isPrive
+        ? `Kas usaha tidak mencukupi (tersedia ${formatRp(Math.max(0, kasTersedia))}). Nominal Prive tidak boleh melebihi sisa kas usaha.`
+        : `Kas usaha tidak mencukupi (tersedia ${formatRp(Math.max(0, kasTersedia))}). Kurangi nominal, ubah status ke "Belum Lunas", atau tambah Kas Awal di Pengaturan Usaha.`;
     }
     if (!form.paid && !form.dueDate) errs.dueDate = "Tanggal jatuh tempo wajib diisi jika belum lunas";
     setErrors(errs);
@@ -233,44 +297,36 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
     }
 
     const processedItems: ExpenseItem[] | undefined = isStockRelated && activeItems.length > 0
-      ? items.map((it) => {
+      ? activeItems.map(({ isCustomUnit: _ignore, ...it }) => {
+          const packageQty = it.packageQty && it.packageQty > 0 ? it.packageQty : 1;
+          const packageUnitSize = it.packageUnitSize && it.packageUnitSize > 0 ? it.packageUnitSize : 1;
+          const totalUnits = packageQty * packageUnitSize;
+          const unitCost = totalUnits > 0 ? Math.round((it.totalCost || 0) / totalUnits) : 0;
+          const unit = it.unit?.trim() || "pcs";
           if (it.kind === "kemasan") {
-            const totalUnits = (it.packageQty || 1) * (it.packageUnitSize || 1);
-            const unitCost = totalUnits > 0 ? Math.round((it.totalCost || 0) / totalUnits) : 0;
             return {
               ...it,
               kind: "kemasan" as const,
               target: "kemasan" as const,
+              packageQty,
+              packageUnitSize,
               qty: totalUnits,
               unitCost,
               totalCost: it.totalCost || 0,
-              unit: it.unit || "pcs",
-            };
-          } else if (it.kind === "produksi") {
-            const totalUnits = (it.packageQty || 1) * (it.packageUnitSize || 1);
-            const unitCost = totalUnits > 0 ? Math.round((it.totalCost || 0) / totalUnits) : 0;
-            return {
-              ...it,
-              kind: "produksi" as const,
-              target: "produksi" as const,
-              qty: totalUnits,
-              unitCost,
-              totalCost: it.totalCost || 0,
-              unit: it.unit || "gram",
-            };
-          } else {
-            const qty = it.qty > 0 ? it.qty : 1;
-            const unitCost = Math.round((it.totalCost || 0) / qty);
-            return {
-              ...it,
-              kind: "dagang" as const,
-              target: "dagang" as const,
-              qty,
-              unitCost,
-              totalCost: it.totalCost || 0,
-              unit: "pcs",
+              unit,
             };
           }
+          return {
+            ...it,
+            kind: "dagang" as const,
+            target: "dagang" as const,
+            packageQty,
+            packageUnitSize,
+            qty: totalUnits,
+            unitCost,
+            totalCost: it.totalCost || 0,
+            unit,
+          };
         })
       : undefined;
 
@@ -304,9 +360,14 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
   const title = isPrive ? "Tambah Prive" : "Tambah Pengeluaran";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-[hsl(var(--card))] rounded-2xl border border-[hsl(var(--border))] shadow-2xl w-full max-w-lg p-6 animate-fade-in my-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="relative bg-[hsl(var(--card))] rounded-2xl border border-[hsl(var(--border))] shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 animate-fade-in"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between mb-5">
           <div>
@@ -326,6 +387,21 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Info Kas Usaha Tersedia */}
+          <div className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+            isCashInsufficient
+              ? "bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300"
+              : "bg-blue-50/70 dark:bg-blue-950/30 border-blue-200 dark:border-blue-900 text-blue-800 dark:text-blue-200"
+          }`}>
+            <span className="flex items-center gap-1.5 font-medium">
+              <Wallet className="w-4 h-4 shrink-0" />
+              Kas Usaha Tersedia:
+            </span>
+            <span className="font-black text-sm">
+              {formatRp(kasTersedia)}
+            </span>
+          </div>
+
           {!isPrive && (
             <div>
               <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">Pilih kategori dahulu *</label>
@@ -334,7 +410,7 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                   const newCatId = e.target.value;
                   const cat = categories.find((c) => c.id === newCatId);
                   const isKem = Boolean(cat?.id === "cat-kemasan" || cat?.stockKind === "kemasan" || cat?.name.toLowerCase().includes("kemasan"));
-                  const isStk = Boolean(cat?.isStockRelated || cat?.stockKind || isKem || newCatId === "cat-belanja-stok" || newCatId === "cat-belanja-dagang" || newCatId === "cat-belanja-bahan");
+                  const isStk = Boolean(cat?.isStockRelated || cat?.stockKind || isKem || newCatId === "cat-belanja-stok");
 
                   setShowBudgetWarning(false);
                   setBudgetExceedReason("");
@@ -342,7 +418,6 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                   setForm({ ...form, categoryId: newCatId });
 
                   if (isKem) {
-                    setStockType("kemasan");
                     setItems([
                       {
                         kind: "kemasan",
@@ -357,16 +432,19 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                       },
                     ]);
                   } else if (isStk) {
-                    setStockType("dagang");
                     setItems([
                       {
                         kind: "dagang",
                         target: "dagang",
                         productId: "",
                         productName: "",
+                        packageQty: 1,
+                        packageUnitSize: 1,
+                        unit: "pcs",
                         qty: 1,
                         unitCost: 0,
                         totalCost: 0,
+                        isCustomUnit: false,
                       },
                     ]);
                   } else {
@@ -449,7 +527,7 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                     <div className="space-y-3">
                       {items.map((item, idx) => {
                         if (item.kind !== "kemasan") return null;
-                        const totalUnits = (item.packageQty || 1) * (item.packageUnitSize || 1);
+                        const totalUnits = (item.packageQty || 0) * (item.packageUnitSize || 0);
                         const unitCost = totalUnits > 0 && (item.totalCost ?? 0) > 0 ? Math.round((item.totalCost ?? 0) / totalUnits) : 0;
                         return (
                           <div key={idx} className="p-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted))]/20 space-y-2">
@@ -478,13 +556,12 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                             <div className="grid grid-cols-3 gap-2">
                               <div>
                                 <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Beli (Pack/Roll)</label>
-                                <input
-                                  type="number"
+                                <NumberInput
                                   min={1}
-                                  value={item.packageQty || ""}
-                                  onChange={(e) => {
-                                    const pq = Math.max(1, parseInt(e.target.value) || 0);
-                                    const pus = item.packageUnitSize || 1;
+                                  value={item.packageQty ?? 0}
+                                  onChange={(val) => {
+                                    const pq = Math.max(0, val);
+                                    const pus = item.packageUnitSize ?? 0;
                                     const tot = pq * pus;
                                     const tCost = item.totalCost || 0;
                                     updateItem(idx, {
@@ -493,19 +570,18 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                                       unitCost: tot > 0 ? Math.round(tCost / tot) : 0,
                                     });
                                   }}
-                                  placeholder="Contoh: 1"
+                                  placeholder="1"
                                   className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
                                 />
                               </div>
                               <div>
                                 <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Isi / Kemasan</label>
-                                <input
-                                  type="number"
+                                <NumberInput
                                   min={1}
-                                  value={item.packageUnitSize || ""}
-                                  onChange={(e) => {
-                                    const pus = Math.max(1, parseInt(e.target.value) || 0);
-                                    const pq = item.packageQty || 1;
+                                  value={item.packageUnitSize ?? 0}
+                                  onChange={(val) => {
+                                    const pus = Math.max(0, val);
+                                    const pq = item.packageQty ?? 0;
                                     const tot = pq * pus;
                                     const tCost = item.totalCost || 0;
                                     updateItem(idx, {
@@ -514,7 +590,7 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                                       unitCost: tot > 0 ? Math.round(tCost / tot) : 0,
                                     });
                                   }}
-                                  placeholder="Contoh: 100"
+                                  placeholder="100"
                                   className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
                                 />
                               </div>
@@ -537,13 +613,12 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
 
                             <div>
                               <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Total Bayar (Rp)</label>
-                              <input
-                                type="number"
+                              <NumberInput
                                 min={0}
-                                value={item.totalCost || ""}
-                                onChange={(e) => {
-                                  const tCost = Math.max(0, parseInt(e.target.value) || 0);
-                                  const tot = (item.packageQty || 1) * (item.packageUnitSize || 1);
+                                value={item.totalCost ?? 0}
+                                onChange={(val) => {
+                                  const tCost = Math.max(0, val);
+                                  const tot = (item.packageQty || 0) * (item.packageUnitSize || 0);
                                   updateItem(idx, {
                                     totalCost: tCost,
                                     unitCost: tot > 0 ? Math.round(tCost / tot) : 0,
@@ -572,337 +647,212 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                   )}
                 </div>
               ) : (
-                /* JIKA KATEGORI BELANJA STOK: Hanya 2 Pilihan (Produk Jadi vs Produksi Sendiri) */
+                /* JIKA KATEGORI BELANJA STOK & BAHAN: 1 Form Terpadu (Jumlah Beli × Isi/Kemasan + Satuan Fleksibel) */
                 <div>
-                  <div className="mb-3">
-                    <label className="text-xs font-semibold text-[hsl(var(--foreground))] block mb-1.5">
-                      Tipe Belanja Persediaan:
-                    </label>
-                    <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[hsl(var(--muted))]/70 border border-[hsl(var(--border))]">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStockType("dagang");
-                          setErrors({});
-                          if (items.length === 0 || !items.some(it => (it.kind === "dagang" || !it.kind) && it.productName?.trim())) {
-                            setItems([
-                              {
-                                kind: "dagang",
-                                target: "dagang",
-                                productId: "",
-                                productName: "",
-                                qty: 1,
-                                unitCost: 0,
-                                totalCost: 0,
-                              },
-                            ]);
-                          }
-                        }}
-                        className={`py-2 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                          stockType === "dagang"
-                            ? "bg-[hsl(var(--card))] text-blue-600 dark:text-blue-400 shadow-xs border border-[hsl(var(--border))]"
-                            : "text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))]"
-                        }`}
-                      >
-                        <Package className="w-3.5 h-3.5" />
-                        Produk Jadi (Reseller)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStockType("produksi");
-                          setErrors({});
-                          if (items.length === 0 || !items.some(it => it.kind === "produksi" && it.productName?.trim())) {
-                            setItems([
-                              {
-                                kind: "produksi",
-                                target: "produksi",
-                                productName: "",
-                                packageQty: 1,
-                                packageUnitSize: 1000,
-                                unit: "gram",
-                                qty: 1000,
-                                unitCost: 0,
-                                totalCost: 0,
-                              },
-                            ]);
-                          }
-                        }}
-                        className={`py-2 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                          stockType === "produksi"
-                            ? "bg-[hsl(var(--card))] text-violet-600 dark:text-violet-400 shadow-xs border border-[hsl(var(--border))]"
-                            : "text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))]"
-                        }`}
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        Produksi Sendiri (Olahan)
-                      </button>
+                  <div className="flex items-center justify-between mb-2">
+                    <div>
+                      <label className="text-xs font-semibold text-[hsl(var(--foreground))]">Barang / Bahan yang Dibeli</label>
+                      <p className="text-[11px] text-[hsl(var(--muted-fg))]">Input barang jadi maupun bahan baku beserta jumlah, isi per kemasan, satuan, &amp; total bayar. Modal per satuan otomatis dihitung.</p>
                     </div>
+                    <button type="button" onClick={() => addStockItem("dagang")}
+                      className="text-xs text-blue-600 hover:text-blue-700 font-semibold flex items-center gap-1 shrink-0 cursor-pointer">
+                      <Plus className="w-3.5 h-3.5" /> Tambah Item
+                    </button>
                   </div>
-
-                  {/* 1. PRODUK JADI */}
-                  {stockType === "dagang" && (
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <div>
-                          <label className="text-xs font-semibold text-[hsl(var(--foreground))]">Produk Jadi yang Dibeli (Siap Jual)</label>
-                          <p className="text-[11px] text-[hsl(var(--muted-fg))]">Input barang siap jual, jumlah pcs, & total harga beli. Modal per pcs otomatis dihitung.</p>
-                        </div>
-                        <button type="button" onClick={() => addStockItem("dagang")}
-                          className="text-xs text-blue-600 hover:text-blue-700 font-semibold flex items-center gap-1 shrink-0">
-                          <Plus className="w-3.5 h-3.5" /> Tambah Produk Jadi
-                        </button>
-                      </div>
-                      {errors.items && <p className="text-[11px] text-red-500 mb-2">{errors.items}</p>}
-                      {items.filter(it => it.kind === "dagang" || !it.kind).length === 0 ? (
-                        <div className="text-center py-4 rounded-xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--muted))]/30">
-                          <p className="text-xs text-[hsl(var(--muted-fg))]">Klik &quot;Tambah Produk Jadi&quot; untuk mencatat produk kulakan/grosir</p>
-                        </div>
-                      ) : (
-                        <div className="space-y-3">
-                          {items.map((item, idx) => {
-                            if (item.kind && item.kind !== "dagang") return null;
-                            const unitCost = item.qty > 0 && (item.totalCost ?? 0) > 0 ? Math.round((item.totalCost ?? 0) / item.qty) : 0;
-                            return (
-                              <div key={idx} className="p-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted))]/20 space-y-2">
-                                <div className="flex items-center gap-2">
-                                  <div className="flex-1">
-                                    <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Nama Produk Jadi</label>
-                                    <input
-                                      type="text"
-                                      list="dagang-suggestions"
-                                      value={item.productName || ""}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        const matched = products.find(p => p.name.toLowerCase() === val.toLowerCase());
-                                        if (matched) {
-                                          updateItem(idx, {
-                                            productName: val,
-                                            productId: matched.id,
-                                            ...(item.totalCost ? {} : matched.buyPrice > 0 ? {
-                                              totalCost: matched.buyPrice * (item.qty || 1),
-                                              unitCost: matched.buyPrice,
-                                            } : {}),
-                                          });
-                                        } else {
-                                          updateItem(idx, {
-                                            productName: val,
-                                            productId: "",
-                                          });
-                                        }
-                                      }}
-                                      placeholder="Contoh: Kemeja Flannel / Sepatu Sneakers"
-                                      className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs focus:ring-1 focus:ring-blue-500/30"
-                                    />
-                                    <datalist id="dagang-suggestions">
-                                      {products.map(p => (
-                                        <option key={p.id} value={p.name} />
-                                      ))}
-                                    </datalist>
-                                  </div>
-                                  <button type="button" onClick={() => removeItem(idx)} className="p-1 rounded hover:bg-red-50 text-[hsl(var(--muted-fg))] hover:text-red-500 mt-4">
-                                    <X className="w-4 h-4" />
-                                  </button>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-2">
-                                  <div>
-                                    <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Jumlah (Pcs)</label>
-                                    <input
-                                      type="number"
-                                      min={1}
-                                      value={item.qty || ""}
-                                      onChange={(e) => {
-                                        const q = Math.max(1, parseInt(e.target.value) || 0);
-                                        const tCost = item.totalCost || 0;
-                                        updateItem(idx, {
-                                          qty: q,
-                                          unitCost: q > 0 ? Math.round(tCost / q) : 0,
-                                        });
-                                      }}
-                                      placeholder="Contoh: 12"
-                                      className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Total Bayar (Rp)</label>
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      value={item.totalCost || ""}
-                                      onChange={(e) => {
-                                        const t = Math.max(0, parseInt(e.target.value) || 0);
-                                        const q = item.qty || 1;
-                                        updateItem(idx, {
-                                          totalCost: t,
-                                          unitCost: q > 0 ? Math.round(t / q) : 0,
-                                        });
-                                      }}
-                                      placeholder="Contoh: 360000"
-                                      className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
-                                    />
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center justify-between text-xs pt-1 border-t border-[hsl(var(--border))]/50">
-                                  <span className="text-[11px] text-[hsl(var(--muted-fg))]">Modal Pokok (HPP) / Pcs:</span>
-                                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                                    {unitCost > 0 ? `${formatRp(unitCost)} / pcs` : "—"}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          })}
-                          <div className="text-right text-xs font-semibold text-blue-600">
-                            Total Belanja: {formatRp(itemsTotal)}
-                          </div>
-                        </div>
-                      )}
+                  {errors.items && <p className="text-[11px] text-red-500 mb-2">{errors.items}</p>}
+                  {items.filter((it) => it.kind !== "kemasan").length === 0 ? (
+                    <div className="text-center py-4 rounded-xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--muted))]/30">
+                      <p className="text-xs text-[hsl(var(--muted-fg))]">Klik &quot;Tambah Item&quot; untuk mencatat barang dagang atau bahan baku yang dibeli</p>
                     </div>
-                  )}
+                  ) : (
+                    <div className="space-y-3">
+                      {items.map((item, idx) => {
+                        if (item.kind === "kemasan") return null;
+                        const pq = item.packageQty && item.packageQty > 0 ? item.packageQty : 0;
+                        const pus = item.packageUnitSize && item.packageUnitSize > 0 ? item.packageUnitSize : 0;
+                        const totalUnits = pq * pus;
+                        const unitCost = totalUnits > 0 && (item.totalCost ?? 0) > 0 ? Math.round((item.totalCost ?? 0) / totalUnits) : 0;
+                        const isCustom = Boolean(item.isCustomUnit) || (Boolean(item.unit) && !PRESET_STOCK_UNITS.has(item.unit ?? ""));
+                        const displayUnit = item.unit?.trim() || "satuan";
 
-                  {/* 2. PRODUKSI SENDIRI */}
-                  {stockType === "produksi" && (
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <div>
-                          <label className="text-xs font-semibold text-[hsl(var(--foreground))]">Bahan Baku Olahan Produksi Sendiri</label>
-                          <p className="text-[11px] text-[hsl(var(--muted-fg))]">Input bahan mentah dapur. Sistem akan menghitung modal per takaran & menyimpan ke stok.</p>
-                        </div>
-                        <button type="button" onClick={() => addStockItem("produksi")}
-                          className="text-xs text-violet-600 hover:text-violet-700 font-semibold flex items-center gap-1 shrink-0">
-                          <Plus className="w-3.5 h-3.5" /> Tambah Bahan Mentah
-                        </button>
-                      </div>
-                      {errors.items && <p className="text-[11px] text-red-500 mb-2">{errors.items}</p>}
-                      {items.filter(it => it.kind === "produksi").length === 0 ? (
-                        <div className="text-center py-4 rounded-xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--muted))]/30">
-                          <p className="text-xs text-[hsl(var(--muted-fg))]">Klik &quot;Tambah Bahan Mentah&quot; untuk mencatat bahan dapur yang dibeli</p>
-                        </div>
-                      ) : (
-                        <div className="space-y-3">
-                          {items.map((item, idx) => {
-                            if (item.kind !== "produksi") return null;
-                            const totalUnits = (item.packageQty || 1) * (item.packageUnitSize || 1);
-                            const unitCost = totalUnits > 0 && (item.totalCost ?? 0) > 0 ? Math.round((item.totalCost ?? 0) / totalUnits) : 0;
-                            return (
-                              <div key={idx} className="p-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted))]/20 space-y-2">
-                                <div className="flex items-center gap-2">
-                                  <div className="flex-1">
-                                    <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Nama Bahan Mentah</label>
-                                    <input
-                                      type="text"
-                                      list="produksi-suggestions"
-                                      value={item.productName || ""}
-                                      onChange={(e) => updateItem(idx, { productName: e.target.value })}
-                                      placeholder="Contoh: Biji Kopi Arabika / Tepung Terigu / Daging Sapi"
-                                      className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs focus:ring-1 focus:ring-violet-500/30"
-                                    />
-                                    <datalist id="produksi-suggestions">
-                                      {rawMaterials.filter(m => (m.category ?? "produksi") === "produksi").map(m => (
-                                        <option key={m.id} value={m.name} />
-                                      ))}
-                                    </datalist>
-                                  </div>
-                                  <button type="button" onClick={() => removeItem(idx)} className="p-1 rounded hover:bg-red-50 text-[hsl(var(--muted-fg))] hover:text-red-500 mt-4">
-                                    <X className="w-4 h-4" />
-                                  </button>
-                                </div>
-
-                                <div className="grid grid-cols-3 gap-2">
-                                  <div>
-                                    <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Beli (Kemasan)</label>
-                                    <input
-                                      type="number"
-                                      min={1}
-                                      value={item.packageQty || ""}
-                                      onChange={(e) => {
-                                        const pq = Math.max(1, parseInt(e.target.value) || 0);
-                                        const pus = item.packageUnitSize || 1;
-                                        const tot = pq * pus;
-                                        const tCost = item.totalCost || 0;
-                                        updateItem(idx, {
-                                          packageQty: pq,
-                                          qty: tot,
-                                          unitCost: tot > 0 ? Math.round(tCost / tot) : 0,
-                                        });
-                                      }}
-                                      placeholder="Contoh: 2"
-                                      className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Isi / Kemasan</label>
-                                    <input
-                                      type="number"
-                                      min={1}
-                                      value={item.packageUnitSize || ""}
-                                      onChange={(e) => {
-                                        const pus = Math.max(1, parseInt(e.target.value) || 0);
-                                        const pq = item.packageQty || 1;
-                                        const tot = pq * pus;
-                                        const tCost = item.totalCost || 0;
-                                        updateItem(idx, {
-                                          packageUnitSize: pus,
-                                          qty: tot,
-                                          unitCost: tot > 0 ? Math.round(tCost / tot) : 0,
-                                        });
-                                      }}
-                                      placeholder="Contoh: 1000"
-                                      className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Satuan</label>
-                                    <select
-                                      value={item.unit || "gram"}
-                                      onChange={(e) => updateItem(idx, { unit: e.target.value })}
-                                      className="w-full px-2 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
-                                    >
-                                      <option value="gram">gram (g)</option>
-                                      <option value="ml">ml / cc</option>
-                                      <option value="kg">kg</option>
-                                      <option value="liter">liter</option>
-                                      <option value="pcs">pcs / butir</option>
-                                    </select>
-                                  </div>
-                                </div>
-
-                                <div>
-                                  <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Total Bayar (Rp)</label>
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    value={item.totalCost || ""}
-                                    onChange={(e) => {
-                                      const tCost = Math.max(0, parseInt(e.target.value) || 0);
-                                      const tot = (item.packageQty || 1) * (item.packageUnitSize || 1);
+                        return (
+                          <div key={idx} className="p-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted))]/20 space-y-2.5">
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1">
+                                <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Nama Barang / Bahan</label>
+                                <input
+                                  type="text"
+                                  list="stock-item-suggestions"
+                                  value={item.productName || ""}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    const matchedProd = products.find((p) => p.name.toLowerCase() === val.toLowerCase());
+                                    const matchedMat = rawMaterials.find(
+                                      (m) => m.category !== "kemasan" && m.name.toLowerCase() === val.toLowerCase()
+                                    );
+                                    if (matchedProd) {
                                       updateItem(idx, {
-                                        totalCost: tCost,
-                                        unitCost: tot > 0 ? Math.round(tCost / tot) : 0,
+                                        productName: val,
+                                        productId: matchedProd.id,
+                                        ...(matchedMat?.unit ? {
+                                          unit: matchedMat.unit,
+                                          isCustomUnit: !PRESET_STOCK_UNITS.has(matchedMat.unit),
+                                        } : {}),
+                                        ...(item.totalCost ? {} : matchedProd.buyPrice > 0 ? {
+                                          totalCost: matchedProd.buyPrice * Math.max(1, totalUnits),
+                                          unitCost: matchedProd.buyPrice,
+                                        } : {}),
                                       });
-                                    }}
-                                    placeholder="Contoh: 150000"
-                                    className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
-                                  />
-                                </div>
-
-                                <div className="flex items-center justify-between text-xs pt-1 border-t border-[hsl(var(--border))]/50">
-                                  <span className="text-[11px] text-[hsl(var(--muted-fg))]">
-                                    Total Stok: <strong className="text-[hsl(var(--foreground))]">{totalUnits.toLocaleString()} {item.unit || "gram"}</strong>
-                                  </span>
-                                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                                    {unitCost > 0 ? `${formatRp(unitCost)} / ${item.unit || "gram"}` : "—"}
-                                  </span>
-                                </div>
+                                    } else if (matchedMat) {
+                                      updateItem(idx, {
+                                        productName: val,
+                                        productId: "",
+                                        unit: matchedMat.unit || item.unit || "pcs",
+                                        isCustomUnit: matchedMat.unit ? !PRESET_STOCK_UNITS.has(matchedMat.unit) : false,
+                                      });
+                                    } else {
+                                      updateItem(idx, {
+                                        productName: val,
+                                        productId: "",
+                                      });
+                                    }
+                                  }}
+                                  placeholder="Contoh: Biji Kopi, Kemeja Flannel, Benang Jahit"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs focus:ring-1 focus:ring-blue-500/30"
+                                />
+                                <datalist id="stock-item-suggestions">
+                                  {stockSuggestions.map((name) => (
+                                    <option key={name} value={name} />
+                                  ))}
+                                </datalist>
                               </div>
-                            );
-                          })}
-                          <div className="text-right text-xs font-semibold text-violet-600">
-                            Total Belanja: {formatRp(itemsTotal)}
+                              <button type="button" onClick={() => removeItem(idx)} className="p-1 rounded hover:bg-red-50 text-[hsl(var(--muted-fg))] hover:text-red-500 mt-4 cursor-pointer">
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2">
+                              <div>
+                                <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Jumlah Beli</label>
+                                <NumberInput
+                                  min={1}
+                                  value={item.packageQty ?? 0}
+                                  onChange={(val) => {
+                                    const nextPq = Math.max(0, val);
+                                    const nextPus = item.packageUnitSize ?? 0;
+                                    const tot = nextPq * nextPus;
+                                    const tCost = item.totalCost || 0;
+                                    updateItem(idx, {
+                                      packageQty: nextPq,
+                                      qty: tot,
+                                      unitCost: tot > 0 ? Math.round(tCost / tot) : 0,
+                                    });
+                                  }}
+                                  placeholder="1"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Isi / Kemasan</label>
+                                <NumberInput
+                                  min={1}
+                                  value={item.packageUnitSize ?? 0}
+                                  onChange={(val) => {
+                                    const nextPus = Math.max(0, val);
+                                    const nextPq = item.packageQty ?? 0;
+                                    const tot = nextPq * nextPus;
+                                    const tCost = item.totalCost || 0;
+                                    updateItem(idx, {
+                                      packageUnitSize: nextPus,
+                                      qty: tot,
+                                      unitCost: tot > 0 ? Math.round(tCost / tot) : 0,
+                                    });
+                                  }}
+                                  placeholder="1"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Satuan</label>
+                                <select
+                                  value={isCustom ? "__custom__" : (item.unit || "pcs")}
+                                  onChange={(e) => {
+                                    const selected = e.target.value;
+                                    if (selected === "__custom__") {
+                                      updateItem(idx, {
+                                        isCustomUnit: true,
+                                        unit: PRESET_STOCK_UNITS.has(item.unit ?? "") ? "" : (item.unit ?? ""),
+                                      });
+                                    } else {
+                                      updateItem(idx, {
+                                        isCustomUnit: false,
+                                        unit: selected,
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-2 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs cursor-pointer"
+                                >
+                                  {STOCK_UNIT_GROUPS.map((group) => (
+                                    <optgroup key={group.label} label={group.label}>
+                                      {group.options.map((opt) => (
+                                        <option key={opt.value} value={opt.value}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  ))}
+                                  <optgroup label="Kustom">
+                                    <option value="__custom__">Lainnya (ketik sendiri)...</option>
+                                  </optgroup>
+                                </select>
+                              </div>
+                            </div>
+
+                            {isCustom && (
+                              <div>
+                                <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Nama Satuan Kustom</label>
+                                <input
+                                  type="text"
+                                  value={item.unit || ""}
+                                  onChange={(e) => updateItem(idx, { unit: e.target.value, isCustomUnit: true })}
+                                  placeholder="Contoh: ikat, ekor, sak, rim, porsi, tabung"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-[hsl(var(--background))] text-xs focus:outline-none focus:ring-1 focus:ring-blue-500/40"
+                                />
+                              </div>
+                            )}
+
+                            <div>
+                              <label className="text-[10px] font-semibold text-[hsl(var(--muted-fg))] uppercase">Total Bayar (Rp)</label>
+                              <NumberInput
+                                min={0}
+                                value={item.totalCost ?? 0}
+                                onChange={(val) => {
+                                  const tCost = Math.max(0, val);
+                                  const tot = (item.packageQty || 0) * (item.packageUnitSize || 0);
+                                  updateItem(idx, {
+                                    totalCost: tCost,
+                                    unitCost: tot > 0 ? Math.round(tCost / tot) : 0,
+                                  });
+                                }}
+                                placeholder="Contoh: 150000"
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
+                              />
+                            </div>
+
+                            <div className="flex items-center justify-between text-xs pt-1 border-t border-[hsl(var(--border))]/50">
+                              <span className="text-[11px] text-[hsl(var(--muted-fg))]">
+                                Total Stok: <strong className="text-[hsl(var(--foreground))]">{totalUnits.toLocaleString()} {displayUnit}</strong>
+                              </span>
+                              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                                {unitCost > 0 ? `${formatRp(unitCost)} / ${displayUnit}` : "—"}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        );
+                      })}
+                      <div className="text-right text-xs font-semibold text-blue-600">
+                        Total Belanja: {formatRp(itemsTotal)}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -914,8 +864,8 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
           {!isStockRelated && (
             <div>
               <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">Nominal (Rp) *</label>
-              <input type="number" min={0} value={form.amount}
-                onChange={(e) => setForm({ ...form, amount: +e.target.value })}
+              <NumberInput min={0} value={form.amount}
+                onChange={(val) => setForm({ ...form, amount: val })}
                 className={`w-full px-3 py-2 rounded-lg border bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 ${errors.amount ? "border-red-500 focus:ring-red-500/30" : "border-[hsl(var(--border))] focus:ring-blue-500/30"}`}
                 placeholder="Contoh: 25000" />
               {errors.amount && <p className="text-[11px] text-red-500 mt-0.5">{errors.amount}</p>}
@@ -940,15 +890,36 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
             </div>
           </div>
 
+          {/* Peringatan Kas Usaha Tidak Cukup */}
+          {(isCashInsufficient || errors.cash) && (
+            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
+              <div className="space-y-1">
+                <p className="font-bold">Kas usaha tidak mencukupi</p>
+                <p className="leading-relaxed">
+                  {errors.cash ||
+                    (isPrive
+                      ? `Sisa kas tersedia ${formatRp(Math.max(0, kasTersedia))}, sedangkan nominal penarikan ${formatRp(effectiveAmount)}.`
+                      : `Sisa kas tersedia ${formatRp(Math.max(0, kasTersedia))}, sedangkan pengeluaran lunas ${formatRp(effectiveAmount)}. Ubah status ke "Belum Lunas" jika dibayar tempo, atau kurangi nominal.`)}
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Actions */}
           <div className="flex gap-3 pt-1">
             <button type="button" onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl border border-[hsl(var(--border))] text-sm font-semibold hover:bg-[hsl(var(--muted))] transition-colors">
+              className="flex-1 py-2.5 rounded-xl border border-[hsl(var(--border))] text-sm font-semibold hover:bg-[hsl(var(--muted))] transition-colors cursor-pointer">
               Batal
             </button>
             <button type="submit"
-              className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition-colors">
-              {showBudgetWarning ? "Simpan (Melebihi Batas)" : "Simpan Pengeluaran"}
+              disabled={isCashInsufficient}
+              className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm transition-colors cursor-pointer">
+              {isCashInsufficient
+                ? "Kas Tidak Cukup"
+                : showBudgetWarning
+                ? "Simpan (Melebihi Batas)"
+                : "Simpan Pengeluaran"}
             </button>
           </div>
             </>
@@ -1025,8 +996,15 @@ const GROUP_COLOR: Record<string, string> = {
 export default function PengeluaranPage() {
   const { canView, canManage } = usePermission("pengeluaran");
   const user = useCurrentUser();
+  const rawOrders = useStore((s) => s.orders);
   const rawExpenses = useStore((s) => s.expenses);
+  const getActiveTenant = useStore((s) => s.getActiveTenant);
+  const activeTenant = getActiveTenant();
   const activeTenantId = useStore((s) => s.activeTenantId);
+  const orders = useMemo(
+    () => rawOrders.filter((o) => o.tenantId === activeTenantId),
+    [rawOrders, activeTenantId]
+  );
   const expenses = useMemo(
     () => rawExpenses.filter((e) => e.tenantId === activeTenantId),
     [rawExpenses, activeTenantId]
@@ -1034,7 +1012,10 @@ export default function PengeluaranPage() {
   const expenseCategories = useStore((s) => s.expenseCategories);
   const markExpensePaid = useStore((s) => s.markExpensePaid);
 
-  if (!canView) redirect("/tidak-ada-akses");
+  const cashPosition = useMemo(() => {
+    const initialCash = activeTenant?.businessSettings?.initialCash ?? 0;
+    return calcCashPosition(orders, expenses, Date.now(), initialCash);
+  }, [orders, expenses, activeTenant]);
 
   const [activeTab, setActiveTab] = useState<TabKey>("semua");
   const [showAddModal, setShowAddModal] = useState(false);
@@ -1094,6 +1075,7 @@ export default function PengeluaranPage() {
     <DashboardLayout
       title="Pengeluaran"
       subtitle="Kelola semua beban operasional dan utang usaha"
+      requiredModule="pengeluaran"
     >
       {/* Page Intro with Help Tips & Single Primary Action */}
       <PageIntro
@@ -1141,7 +1123,23 @@ export default function PengeluaranPage() {
       />
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${user?.isOwner ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-4 mb-6`}>
+        <div className="card flex items-center gap-4 border-blue-200/80 dark:border-blue-900/60 bg-blue-50/30 dark:bg-blue-950/20">
+          <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-950/60 flex items-center justify-center shrink-0">
+            <Wallet className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+          </div>
+          <div>
+            <div className="text-xs text-[hsl(var(--muted-fg))] font-medium">
+              Kas Usaha Tersedia
+            </div>
+            <p className={`text-lg font-black ${cashPosition.kasEst > 0 ? "text-blue-600 dark:text-blue-400" : "text-red-600 dark:text-red-400"}`}>
+              {formatRp(cashPosition.kasEst)}
+            </p>
+            <p className="text-[10px] text-[hsl(var(--muted-fg))]">
+              Modal awal {formatRp(cashPosition.initialCash)}
+            </p>
+          </div>
+        </div>
         <div className="card flex items-center gap-4">
           <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-950/40 flex items-center justify-center shrink-0">
             <TrendingDown className="w-5 h-5 text-red-500" />
@@ -1168,7 +1166,7 @@ export default function PengeluaranPage() {
         {user?.isOwner && (
           <div className="card flex items-center gap-4">
             <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 flex items-center justify-center shrink-0">
-              <Wallet className="w-5 h-5 text-emerald-500" />
+              <Crown className="w-5 h-5 text-emerald-500" />
             </div>
             <div>
               <div className="text-xs text-[hsl(var(--muted-fg))] font-medium flex items-center gap-1">

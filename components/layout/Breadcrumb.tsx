@@ -16,8 +16,8 @@ const ROUTE_MAP: BreadcrumbRouteMap = {
   "/dashboard": { title: "Beranda" },
   "/penjualan": { group: "Kerja Harian", title: "Penjualan" },
   "/pengiriman": { group: "Kerja Harian", title: "Pengiriman" },
-  "/produk": { group: "Kerja Harian", title: "Produk dan Stok" },
-  "/stok": { group: "Kerja Harian", title: "Stok Barang", parentHref: "/produk" },
+  "/stok": { group: "Kerja Harian", title: "Stok" },
+  "/produk": { group: "Kerja Harian", title: "Produk" },
   "/pengeluaran": { group: "Uang", title: "Pengeluaran" },
   "/pembayaran": { group: "Uang", title: "Tagihan dan Utang" },
   "/keuangan": { group: "Uang", title: "Laporan Keuangan" },
@@ -27,6 +27,10 @@ const ROUTE_MAP: BreadcrumbRouteMap = {
   "/tim": { group: "Pengaturan", title: "Tim" },
   "/tim/log": { group: "Pengaturan", title: "Log Aktivitas", parentHref: "/tim" },
   "/pengaturan": { group: "Pengaturan", title: "Pengaturan Usaha" },
+  "/profil": { group: "Akun", title: "Profil Saya" },
+  "/pembelian": { group: "Kerja Harian", title: "Pembelian" },
+  "/integrasi": { group: "Pengaturan", title: "Integrasi" },
+  "/tidak-ada-akses": { title: "Akses Ditolak" },
 };
 
 export function Breadcrumb() {
@@ -37,8 +41,13 @@ export function Breadcrumb() {
     return null;
   }
 
+  const fallbackTitle = pathname
+    .replace(/^\//, "")
+    .replace(/-/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+
   const currentRoute = ROUTE_MAP[pathname] || {
-    title: pathname.replace("/", "").replace(/-/g, " "),
+    title: fallbackTitle,
   };
 
   return (

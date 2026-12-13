@@ -1,4 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  buildPlaybookSystemPrompt,
+  filterSnapshotForPlaybooks,
+  selectPlaybookCards,
+} from "@/lib/playbook";
+import type {
+  ChatHistoryItem,
+  CopilotRichSnapshot,
+  PlaybookSummaryForAI,
+} from "@/lib/playbook";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -6,29 +16,6 @@ export const dynamic = "force-dynamic";
 const OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat";
 const MODEL_NAME = "qwen3:4b-instruct";
 const MAX_MESSAGE_LENGTH = 3000;
-
-type SafeSnapshot = {
-  note?: string;
-  weeklyRevenue?: number;
-  weeklyProfit?: number;
-  monthlyRevenue?: number;
-  monthlyProfit?: number;
-  lowStockProducts?: string[];
-  topProducts?: string[];
-  slowProducts?: string[];
-  topExpenseCategories?: Array<{ name: string; amount: number; limit?: number; pctOfLimit?: number }>;
-  healthScore?: number;
-  healthStatus?: string;
-  safeWithdrawAmount?: number;
-  currentCash?: number;
-  mandatoryExpenses30?: number;
-  cashReserve?: number;
-  overdueReceivablesCount?: number;
-  overdueReceivablesTotal?: number;
-  topMarginProducts?: Array<{ name: string; sellPrice: number; marginPct: number }>;
-  channelMargins?: Record<string, number>;
-  pendingOrdersCount?: number;
-};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -38,77 +25,203 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function safeString(value: unknown, maxLen: number): string | undefined {
+  return typeof value === "string" && value.trim()
+    ? value.trim().slice(0, maxLen)
+    : undefined;
+}
+
 function safeStringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value
-    .filter((item): item is string => typeof item === "string")
+    .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
     .slice(0, 10)
-    .map((item) => item.slice(0, 80));
+    .map((item) => item.trim().slice(0, 80));
 }
 
-function sanitizeSnapshot(value: unknown): SafeSnapshot | null {
+function sanitizePlaybookSummary(value: unknown): PlaybookSummaryForAI | undefined {
+  if (!isRecord(value)) return undefined;
+  const activeLevel = finiteNumber(value.activeLevel);
+  const activeLevelTitle = safeString(value.activeLevelTitle, 80);
+  if (activeLevel === undefined || !activeLevelTitle) return undefined;
+
+  const pendingMainMissions = Array.isArray(value.pendingMainMissions)
+    ? value.pendingMainMissions
+        .filter(isRecord)
+        .slice(0, 5)
+        .flatMap((m) => {
+          const title = safeString(m.title, 120);
+          if (!title) return [];
+          return [
+            {
+              title,
+              progress: safeString(m.progress, 60) ?? "Belum selesai",
+              menu: safeString(m.menu, 40) ?? "Beranda",
+            },
+          ];
+        })
+    : [];
+
+  const todayPriorities = Array.isArray(value.todayPriorities)
+    ? value.todayPriorities
+        .filter(isRecord)
+        .slice(0, 4)
+        .flatMap((p) => {
+          const title = safeString(p.title, 120);
+          if (!title) return [];
+          return [
+            {
+              priority: safeString(p.priority, 30) ?? "Prioritas",
+              title,
+              reason: safeString(p.reason, 200) ?? "",
+              menu: safeString(p.menu, 40) ?? "Beranda",
+            },
+          ];
+        })
+    : [];
+
+  return {
+    activeLevel,
+    activeLevelTitle,
+    completedMissions: finiteNumber(value.completedMissions) ?? 0,
+    totalMissions: finiteNumber(value.totalMissions) ?? 8,
+    progressPct: finiteNumber(value.progressPct) ?? 0,
+    pendingMainMissions,
+    todayPriorities,
+  };
+}
+
+function sanitizeSnapshot(value: unknown): CopilotRichSnapshot | null {
   if (!isRecord(value)) return null;
 
-  const snapshot: SafeSnapshot = {};
-  if (typeof value.note === "string") snapshot.note = value.note.slice(0, 300);
+  const snapshot: CopilotRichSnapshot = {};
+  snapshot.ownerName = safeString(value.ownerName, 60);
+  snapshot.businessName = safeString(value.businessName, 80);
+  snapshot.businessType = safeString(value.businessType, 80);
+  snapshot.businessMemory = safeString(value.businessMemory, 800);
+  snapshot.periodNote = safeString(value.periodNote, 200);
+  snapshot.healthStatus = safeString(value.healthStatus, 50);
 
   const numericKeys = [
+    "totalOrdersCount",
+    "paidOrdersCount",
     "weeklyRevenue",
     "weeklyProfit",
     "monthlyRevenue",
+    "monthlyCogs",
+    "monthlyOperationalExpense",
     "monthlyProfit",
     "healthScore",
-    "safeWithdrawAmount",
     "currentCash",
-    "mandatoryExpenses30",
+    "initialCash",
+    "monthlyFixedCosts",
+    "upcomingDebt30",
     "cashReserve",
+    "safeWithdrawAmount",
     "overdueReceivablesCount",
     "overdueReceivablesTotal",
-    "pendingOrdersCount",
+    "pendingShipmentsCount",
+    "rawMaterialsCount",
   ] as const;
 
   for (const key of numericKeys) {
-    const amount = finiteNumber(value[key]);
-    if (amount !== undefined) snapshot[key] = amount;
+    const num = finiteNumber(value[key]);
+    if (num !== undefined) snapshot[key] = num;
   }
 
-  if (typeof value.healthStatus === "string") {
-    snapshot.healthStatus = value.healthStatus.slice(0, 50);
-  }
+  snapshot.lowStockProducts = safeStringList(value.lowStockProducts);
 
-  const lowStockProducts = safeStringList(value.lowStockProducts);
-  const topProducts = safeStringList(value.topProducts);
-  const slowProducts = safeStringList(value.slowProducts);
-  if (lowStockProducts) snapshot.lowStockProducts = lowStockProducts;
-  if (topProducts) snapshot.topProducts = topProducts;
-  if (slowProducts) snapshot.slowProducts = slowProducts;
-
-  if (Array.isArray(value.topMarginProducts)) {
-    snapshot.topMarginProducts = value.topMarginProducts
+  if (Array.isArray(value.products)) {
+    snapshot.products = value.products
       .filter(isRecord)
-      .slice(0, 5)
+      .slice(0, 10)
       .flatMap((item) => {
-        if (typeof item.name !== "string") return [];
-        const sellPrice = finiteNumber(item.sellPrice) ?? 0;
-        const marginPct = finiteNumber(item.marginPct) ?? 0;
-        return [{ name: item.name.slice(0, 80), sellPrice, marginPct }];
+        const name = safeString(item.name, 80);
+        if (!name) return [];
+        return [
+          {
+            name,
+            sellPrice: finiteNumber(item.sellPrice) ?? 0,
+            cogs: finiteNumber(item.cogs) ?? 0,
+            marginPct: finiteNumber(item.marginPct) ?? 0,
+            profitPerUnit: finiteNumber(item.profitPerUnit) ?? 0,
+            stock: finiteNumber(item.stock) ?? 0,
+            soldQty: finiteNumber(item.soldQty) ?? 0,
+          },
+        ];
+      });
+  }
+
+  if (Array.isArray(value.lowStockMaterials)) {
+    snapshot.lowStockMaterials = value.lowStockMaterials
+      .filter(isRecord)
+      .slice(0, 10)
+      .flatMap((m) => {
+        const name = safeString(m.name, 80);
+        if (!name) return [];
+        return [
+          {
+            name,
+            stock: finiteNumber(m.stock) ?? 0,
+            minStock: finiteNumber(m.minStock) ?? 0,
+            unit: safeString(m.unit, 20) ?? "unit",
+          },
+        ];
+      });
+  }
+
+  if (Array.isArray(value.activeStockMaterials)) {
+    snapshot.activeStockMaterials = value.activeStockMaterials
+      .filter(isRecord)
+      .slice(0, 10)
+      .flatMap((m) => {
+        const name = safeString(m.name, 80);
+        if (!name) return [];
+        return [
+          {
+            name,
+            stock: finiteNumber(m.stock) ?? 0,
+            unit: safeString(m.unit, 20) ?? "unit",
+          },
+        ];
       });
   }
 
   if (Array.isArray(value.topExpenseCategories)) {
     snapshot.topExpenseCategories = value.topExpenseCategories
       .filter(isRecord)
-      .slice(0, 6)
+      .slice(0, 8)
       .flatMap((item) => {
-        if (typeof item.name !== "string") return [];
+        const name = safeString(item.name, 80);
         const amount = finiteNumber(item.amount);
-        if (amount === undefined) return [];
-        const limit = finiteNumber(item.limit);
-        const pctOfLimit = finiteNumber(item.pctOfLimit);
-        return [{ name: item.name.slice(0, 80), amount, limit, pctOfLimit }];
+        if (!name || amount === undefined || amount <= 0) return [];
+        return [
+          {
+            name,
+            group: safeString(item.group, 30) ?? "other",
+            amount,
+            limit: finiteNumber(item.limit),
+            pctOfLimit: finiteNumber(item.pctOfLimit),
+          },
+        ];
       });
   }
+
+  snapshot.playbook = sanitizePlaybookSummary(value.playbook);
   return snapshot;
+}
+
+function sanitizeHistory(value: unknown): ChatHistoryItem[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(isRecord)
+    .slice(-6)
+    .flatMap((item) => {
+      if (item.role !== "user" && item.role !== "assistant") return [];
+      const content = safeString(item.content, 1200);
+      if (!content) return [];
+      return [{ role: item.role, content }];
+    });
 }
 
 export async function POST(request: NextRequest) {
@@ -131,23 +244,27 @@ export async function POST(request: NextRequest) {
   }
   const message = body.message.trim();
   if (message.length > MAX_MESSAGE_LENGTH) {
-    return NextResponse.json({ error: "Pertanyaan terlalu panjang (maksimal 3.000 karakter)." }, { status: 413 });
+    return NextResponse.json(
+      { error: "Pertanyaan terlalu panjang (maksimal 3.000 karakter)." },
+      { status: 413 }
+    );
   }
 
   const snapshot = sanitizeSnapshot(body.context);
-  const systemPrompt = [
-    "Kamu adalah AI Business Copilot Usaha.in dan selalu menjawab dalam Bahasa Indonesia.",
-    "Perkenalkan dirimu sebagai AI Business Copilot Usaha.in. Jangan menyebut nama model, platform, runtime, atau lokasi pemrosesan kecuali pengguna bertanya langsung tentang implementasi teknis; jika ditanya, jawab jujur dan singkat.",
-    "Gunakan hanya angka yang tercantum pada ringkasan data aplikasi. Jangan menghitung ulang, menebak angka, atau mengarang penyebab.",
-    "Jika ditanya tentang penarikan uang pribadi (prive) atau uang aman diambil, jelaskan nominal safeWithdrawAmount serta rincian kas, biaya wajib, dan cadangan darurat yang tercantum.",
-    "Jika ditanya tentang kondisi atau kesehatan usaha, rujuk ke healthScore (skor 0-100) dan healthStatus.",
-    "Jika ditanya tentang piutang, sebutkan jumlah invoice overdueReceivablesCount dan total nilai overdueReceivablesTotal.",
-    "Jika ditanya tentang stok atau produk, sebutkan produk pada lowStockProducts (hampir habis) atau slowProducts (perputaran lambat).",
-    "Jika data untuk menjawab tidak tersedia, katakan dengan jelas bahwa data belum cukup dan sebutkan data yang diperlukan.",
-    "Bedakan fakta dari kemungkinan, berikan saran praktis sebagai opsi, jelaskan risiko atau keterbatasan, dan jangan menjanjikan hasil pasti.",
-    "Gunakan pemformatan teks yang rapi dan mudah dibaca oleh pemilik UMKM (poin-poin tebal untuk angka penting).",
-  ].join(" ");
-  const userPrompt = `Pertanyaan pemilik usaha:\n${message}\n\nRingkasan data aplikasi saat ini:\n${JSON.stringify(snapshot ?? { status: "Belum ada ringkasan data yang diberikan." })}`;
+  const history = sanitizeHistory(body.history);
+
+  const { cards, isFollowUp } = selectPlaybookCards(message, snapshot, history);
+  const relevantContext = filterSnapshotForPlaybooks(snapshot, cards);
+  const systemPrompt = buildPlaybookSystemPrompt(
+    cards,
+    isFollowUp,
+    snapshot?.ownerName,
+    snapshot?.businessMemory
+  );
+
+  const userPrompt = isFollowUp
+    ? `Pertanyaan lanjutan pemilik usaha:\n${message}\n\nData relevan (hanya jika dibutuhkan):\n${JSON.stringify(relevantContext)}`
+    : `Pertanyaan pemilik usaha:\n${message}\n\nData usaha yang relevan dengan pertanyaan ini:\n${JSON.stringify(relevantContext)}`;
 
   try {
     const ollamaResponse = await fetch(OLLAMA_CHAT_URL, {
@@ -159,9 +276,10 @@ export async function POST(request: NextRequest) {
         think: false,
         messages: [
           { role: "system", content: systemPrompt },
+          ...history.map((h) => ({ role: h.role, content: h.content })),
           { role: "user", content: userPrompt },
         ],
-        options: { temperature: 0.2, num_predict: 500 },
+        options: { temperature: 0.4, num_predict: 1200 },
       }),
       signal: AbortSignal.timeout(180_000),
       cache: "no-store",
@@ -169,19 +287,32 @@ export async function POST(request: NextRequest) {
 
     if (!ollamaResponse.ok) {
       return NextResponse.json(
-        { error: `Ollama memberi respons HTTP ${ollamaResponse.status}. Pastikan model ${MODEL_NAME} sudah terpasang.` },
+        {
+          error: `Ollama memberi respons HTTP ${ollamaResponse.status}. Pastikan model ${MODEL_NAME} sudah terpasang.`,
+        },
         { status: 502 }
       );
     }
 
     const result: unknown = await ollamaResponse.json();
-    const answer = isRecord(result) && isRecord(result.message) && typeof result.message.content === "string"
-      ? result.message.content.trim()
-      : "";
+    const answer =
+      isRecord(result) &&
+      isRecord(result.message) &&
+      typeof result.message.content === "string"
+        ? result.message.content.trim()
+        : "";
     if (!answer) {
-      return NextResponse.json({ error: "Ollama tidak mengembalikan jawaban." }, { status: 502 });
+      return NextResponse.json(
+        { error: "Ollama tidak mengembalikan jawaban." },
+        { status: 502 }
+      );
     }
-    return NextResponse.json({ answer, model: MODEL_NAME });
+
+    return NextResponse.json({
+      answer,
+      model: MODEL_NAME,
+      playbooks: cards.map((c) => ({ id: c.id, title: c.title })),
+    });
   } catch (error) {
     const timedOut = error instanceof Error && error.name === "TimeoutError";
     return NextResponse.json(

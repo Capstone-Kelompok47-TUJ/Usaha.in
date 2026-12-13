@@ -3,6 +3,9 @@
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/store";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { can } from "@/lib/permissions";
+import type { ModuleKey } from "@/types";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { Breadcrumb } from "./Breadcrumb";
@@ -14,11 +17,22 @@ interface DashboardLayoutProps {
   title: string;
   subtitle?: string;
   children: React.ReactNode;
+  fixedWorkspace?: boolean;
+  requiredModule?: ModuleKey;
+  ownerOnly?: boolean;
 }
 
-export function DashboardLayout({ title, subtitle, children }: DashboardLayoutProps) {
+export function DashboardLayout({
+  title,
+  subtitle,
+  children,
+  fixedWorkspace = false,
+  requiredModule,
+  ownerOnly = false,
+}: DashboardLayoutProps) {
   const router = useRouter();
   const isAuthenticated = useStore((s) => s.isAuthenticated);
+  const user = useCurrentUser();
   const [hasHydrated, setHasHydrated] = useState(false);
 
   // Modals state
@@ -26,15 +40,35 @@ export function DashboardLayout({ title, subtitle, children }: DashboardLayoutPr
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   useEffect(() => {
-    // Memberi waktu Zustand persist rehidrasi
-    setHasHydrated(true);
+    if (useStore.persist.hasHydrated()) {
+      setHasHydrated(true);
+      return;
+    }
+    const unsub = useStore.persist.onFinishHydration(() => {
+      setHasHydrated(true);
+    });
+    return unsub;
   }, []);
 
+  const isAuthorized =
+    !user
+      ? false
+      : ownerOnly
+        ? user.isOwner
+        : requiredModule
+          ? can(user, requiredModule, "view")
+          : true;
+
   useEffect(() => {
-    if (hasHydrated && !isAuthenticated) {
+    if (!hasHydrated) return;
+    if (!isAuthenticated) {
       router.replace("/login");
+      return;
     }
-  }, [hasHydrated, isAuthenticated, router]);
+    if (user && !isAuthorized) {
+      router.replace("/tidak-ada-akses");
+    }
+  }, [hasHydrated, isAuthenticated, user, isAuthorized, router]);
 
   // Global Keyboard Shortcuts
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
@@ -137,13 +171,13 @@ export function DashboardLayout({ title, subtitle, children }: DashboardLayoutPr
     );
   }
 
-  // Jika tidak terotentikasi, jangan render konten dashboard sebelum router redirect
-  if (!isAuthenticated) {
+  // Jika tidak terotentikasi atau belum berizin, jangan render konten sebelum redirect selesai
+  if (!isAuthenticated || (user && !isAuthorized)) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-[hsl(var(--background))]">
         <div className="w-10 h-10 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mb-4" />
         <p className="text-sm font-medium text-[hsl(var(--muted-fg))]">
-          Mengarahkan ke halaman masuk...
+          {!isAuthenticated ? "Mengarahkan ke halaman masuk..." : "Memeriksa hak akses..."}
         </p>
       </div>
     );
@@ -163,9 +197,11 @@ export function DashboardLayout({ title, subtitle, children }: DashboardLayoutPr
           onOpenShortcuts={() => setShortcutsOpen(true)}
         />
 
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6">
-          <div className="max-w-7xl mx-auto w-full">
-            <Breadcrumb />
+        <main className={`flex-1 p-4 lg:p-6 ${fixedWorkspace ? "overflow-hidden" : "overflow-y-auto"}`}>
+          <div className={`mx-auto w-full max-w-7xl ${fixedWorkspace ? "h-full flex flex-col min-h-0" : ""}`}>
+            <div className={fixedWorkspace ? "shrink-0" : ""}>
+              <Breadcrumb />
+            </div>
             {children}
           </div>
         </main>

@@ -119,8 +119,8 @@ export default function ProfilPage() {
     e.preventDefault();
     setPasswordMessage(null);
 
-    if (newPassword.length < 6) {
-      setPasswordMessage({ type: "error", text: "Kata sandi baru minimal harus 6 karakter." });
+    if (newPassword.length < 8) {
+      setPasswordMessage({ type: "error", text: "Kata sandi baru minimal harus 8 karakter." });
       return;
     }
 
@@ -168,7 +168,7 @@ export default function ProfilPage() {
           guideSteps={[
             "Perbarui Nama Lengkap agar dikenali oleh rekan tim di transaksi dan log aktivitas.",
             "Ubah Username jika Anda ingin menggunakan ID login yang lebih singkat dan mudah diingat.",
-            "Ganti kata sandi secara berkala dengan minimal 6 karakter demi keamanan akun usaha Anda.",
+            "Ganti kata sandi secara berkala dengan minimal 8 karakter demi keamanan akun usaha Anda.",
           ]}
         />
 
@@ -356,7 +356,7 @@ export default function ProfilPage() {
                     required
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Minimal 6 karakter"
+                    placeholder="Minimal 8 karakter"
                     className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-[hsl(var(--input))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/30 transition-all"
                   />
                   <button
@@ -411,15 +411,15 @@ export default function ProfilPage() {
               {/* Info Keamanan */}
               <div className="p-3.5 rounded-xl bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[11px] text-[hsl(var(--muted-fg))] space-y-1 leading-relaxed">
                 <div className="font-semibold text-[hsl(var(--foreground))]">Tips Keamanan:</div>
-                <p>• Gunakan minimal 6 karakter kombinasi huruf dan angka.</p>
-                <p>• Jangan gunakan kata sandi yang mudah ditebak seperti tanggal lahir atau 123456.</p>
+                <p>• Gunakan minimal 8 karakter kombinasi huruf dan angka.</p>
+                <p>• Jangan gunakan kata sandi yang mudah ditebak seperti tanggal lahir atau 12345678.</p>
               </div>
 
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={isSavingPassword || !newPassword || newPassword !== confirmPassword}
-                  className="w-full px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer"
+                  disabled={isSavingPassword || newPassword.length < 8 || newPassword !== confirmPassword}
+                  className="w-full px-4 py-2.5 rounded-xl enabled:bg-amber-600 enabled:hover:bg-amber-700 enabled:text-white disabled:bg-[hsl(var(--muted))] disabled:text-[hsl(var(--muted-fg))] disabled:border disabled:border-[hsl(var(--border))] disabled:cursor-not-allowed font-semibold text-xs flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer"
                 >
                   <KeyRound className="w-4 h-4" />
                   {isSavingPassword ? "Memperbarui..." : "Perbarui Kata Sandi"}

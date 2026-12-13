@@ -49,19 +49,40 @@ export function filterOrdersByPeriod(
   });
 }
 
+function resolveExpenseGroup(
+  categoryId: string,
+  expenseCategories: ExpenseCategory[] = []
+): ExpenseCategory["group"] {
+  const found = expenseCategories.find((c) => c.id === categoryId);
+  if (found) return found.group;
+  if (
+    categoryId === "cat-belanja-stok" ||
+    categoryId === "cat-belanja-dagang" ||
+    categoryId === "cat-belanja-bahan" ||
+    categoryId === "cat-kemasan"
+  ) {
+    return "cogs";
+  }
+  if (categoryId === "cat-prive") return "non_expense";
+  return "other";
+}
+
 /**
  * Hitung ringkasan keuangan dari list pesanan + pembelian + pengeluaran aktual.
- * Rumus akuntansi:
+ * Rumus akuntansi (identik dengan Laporan Laba/Rugi):
  * - Net Revenue = Pendapatan Kotor − Diskon
  * - HPP = Qty × Modal Pokok Satuan (cogsUnit ?? avgCost ?? buyPrice)
- * - Laba Bersih = Net Revenue − HPP − Admin Fee − Ongkir − Beban Operasional
+ * - Beban = Pengeluaran non-COGS (selling + operating + other) + Admin Fee + Ongkir
+ *   (Belanja stok & kemasan masuk Aset Persediaan, baru menjadi HPP saat terjual)
+ * - Laba Bersih = Net Revenue − HPP − Admin Fee − Ongkir − Beban Operasional/Penjualan/Lainnya
  */
 export function calcFinanceSummary(
   orders: Order[],
   purchases: Purchase[],
   period: "daily" | "weekly" | "monthly",
   expenses: Expense[] = [],
-  products: Product[] = []
+  products: Product[] = [],
+  expenseCategories: ExpenseCategory[] = []
 ): FinanceSummary {
   const now = new Date();
   const filteredOrders = filterOrdersByPeriod(orders, period, now);
@@ -97,11 +118,13 @@ export function calcFinanceSummary(
     );
   }, 0);
 
-  // Operasional periode ini (non-prive)
+  // Beban Laba/Rugi periode ini: non-prive & bukan belanja stok/kemasan (group !== "cogs")
   const periodStart = getPeriodStart(period, now);
   const operationalExpense = (expenses || [])
     .filter((e) => {
       if (e.isPrive) return false;
+      const grp = resolveExpenseGroup(e.categoryId, expenseCategories);
+      if (grp === "cogs" || grp === "non_expense") return false;
       const d = new Date(e.date);
       return !isNaN(d.getTime()) && d >= periodStart;
     })
@@ -113,57 +136,94 @@ export function calcFinanceSummary(
 }
 
 /**
- * Hitung KPI ringkas untuk dashboard.
+ * Hitung KPI ringkas untuk dashboard dengan perbandingan riil periode sebelumnya.
  */
 export function calcKpi(
   orders: Order[],
   purchases: Purchase[],
   period: "daily" | "weekly" | "monthly",
   expenses: Expense[] = [],
-  products: Product[] = []
+  products: Product[] = [],
+  expenseCategories: ExpenseCategory[] = []
 ) {
-  const current = calcFinanceSummary(orders, purchases, period, expenses, products);
+  const current = calcFinanceSummary(orders, purchases, period, expenses, products, expenseCategories);
 
-  // Periode sebelumnya untuk persentase perubahan
   const now = new Date();
-  const days = period === "daily" ? 1 : period === "weekly" ? 7 : 30;
-  const from = new Date(now);
-  from.setDate(now.getDate() - days * 2);
-  const to = new Date(now);
-  to.setDate(now.getDate() - days);
+  const periodStart = getPeriodStart(period, now);
+  const prevEnd = periodStart;
+  const prevStart = new Date(prevEnd);
+  if (period === "daily") {
+    prevStart.setDate(prevStart.getDate() - 1);
+  } else if (period === "weekly") {
+    prevStart.setDate(prevStart.getDate() - 7);
+  } else {
+    prevStart.setMonth(prevStart.getMonth() - 1);
+  }
 
   const prevOrders = orders.filter((o) => {
     if (o.voided || o.paymentStatus !== "lunas") return false;
     const d = new Date(o.date);
-    return !isNaN(d.getTime()) && d >= from && d < to;
+    return !isNaN(d.getTime()) && d >= prevStart && d < prevEnd;
   });
 
   const prevRevenue = prevOrders.reduce(
     (s, o) => s + o.subtotal - (o.discount ?? 0),
     0
   );
+  const prevCogs = prevOrders.reduce(
+    (sum, o) =>
+      sum +
+      o.items.reduce((s, item) => {
+        const prod = products.find((p) => p.id === item.productId);
+        const unitCost = item.cogsUnit ?? prod?.avgCost ?? prod?.buyPrice ?? 0;
+        return s + item.qty * unitCost;
+      }, 0),
+    0
+  );
+  const prevAdminShipping = prevOrders.reduce((s, o) => s + o.adminFee + o.shippingCost, 0);
+  const prevOpEx = (expenses || [])
+    .filter((e) => {
+      if (e.isPrive) return false;
+      const grp = resolveExpenseGroup(e.categoryId, expenseCategories);
+      if (grp === "cogs" || grp === "non_expense") return false;
+      const d = new Date(e.date);
+      return !isNaN(d.getTime()) && d >= prevStart && d < prevEnd;
+    })
+    .reduce((sum, e) => sum + e.amount, 0);
+  const prevNetProfit = prevRevenue - prevCogs - prevAdminShipping - prevOpEx;
+
+  // Total pengeluaran kas/belanja non-prive pada periode ini vs sebelumnya
+  const currentTotalExpense = (expenses || [])
+    .filter((e) => {
+      if (e.isPrive) return false;
+      const d = new Date(e.date);
+      return !isNaN(d.getTime()) && d >= periodStart;
+    })
+    .reduce((sum, e) => sum + e.amount, 0) + current.adminFee + current.shippingCost;
+
+  const prevTotalExpense = (expenses || [])
+    .filter((e) => {
+      if (e.isPrive) return false;
+      const d = new Date(e.date);
+      return !isNaN(d.getTime()) && d >= prevStart && d < prevEnd;
+    })
+    .reduce((sum, e) => sum + e.amount, 0) + prevAdminShipping;
+
+  const calcPct = (curr: number, prev: number) =>
+    prev !== 0 ? Math.round(((curr - prev) / Math.abs(prev)) * 100) : 0;
+
   const prevOrdersCount = prevOrders.length;
-
-  const pctRevenue =
-    prevRevenue > 0
-      ? Math.round(((current.revenue - prevRevenue) / prevRevenue) * 100)
-      : 0;
-
-  const currentOrderCount = filterOrdersByPeriod(orders, period).length;
-  const pctOrders =
-    prevOrdersCount > 0
-      ? Math.round(((currentOrderCount - prevOrdersCount) / prevOrdersCount) * 100)
-      : 0;
+  const currentOrderCount = filterOrdersByPeriod(orders, period, now).length;
 
   return {
     revenue: current.revenue,
     netProfit: current.netProfit,
-    expense: current.operationalExpense + current.adminFee + current.shippingCost,
+    expense: currentTotalExpense,
     orderCount: currentOrderCount,
-    pctRevenue,
-    pctNetProfit: pctRevenue,
-    pctExpense: Math.round(pctRevenue * -0.3),
-    pctOrders,
+    pctRevenue: calcPct(current.revenue, prevRevenue),
+    pctNetProfit: calcPct(current.netProfit, prevNetProfit),
+    pctExpense: calcPct(currentTotalExpense, prevTotalExpense),
+    pctOrders: calcPct(currentOrderCount, prevOrdersCount),
   };
 }
 
@@ -216,7 +276,8 @@ export function calcHealthScore(
   expenses: Expense[],
   products: Product[],
   expenseCategories: ExpenseCategory[],
-  now: number = Date.now()
+  now: number = Date.now(),
+  initialCash: number = 0
 ): HealthScoreResult {
   const ms30 = 30 * 86400000;
 
@@ -278,11 +339,9 @@ export function calcHealthScore(
     : 100;
 
   // 4. Kas runway (30%)
-  const allPaidRev = orders.filter((o) => !o.voided && o.paymentStatus === "lunas").reduce((s, o) => s + o.subtotal, 0);
-  const allPaidExp = expenses.filter((e) => !e.isPrive && e.paid).reduce((s, e) => s + e.amount, 0);
-  const kasEst = allPaidRev - allPaidExp;
+  const { kasEst } = calcCashPosition(orders, expenses, now, initialCash);
   const avgDailyExp = opEx30 > 0 ? (opEx30 + selling30) / 30 : 0;
-  const runwayDays = avgDailyExp > 0 ? kasEst / avgDailyExp : 60;
+  const runwayDays = avgDailyExp > 0 ? Math.max(0, kasEst) / avgDailyExp : kasEst > 0 ? 60 : 0;
   const runwayScore = clamp(runwayDays / 60, 0, 1) * 100;
 
   const hasData = paid30.length > 0 || expenses30.length > 0 || inventoryValue > 0 || orders.length > 0;
@@ -440,26 +499,42 @@ export function calcHealthScore(
 }
 
 /**
- * Hitung posisi kas & uang aman ditarik (Prive) pemilik.
+ * Hitung posisi kas riil & batas aman uang ditarik (Prive) pemilik agar usaha tetap jalan.
+ * Rumus Kas: Kas Awal + Uang Masuk Penjualan (Lunas/Cicilan) − Pengeluaran Lunas − Prive
+ * Rumus Batas Aman Diambil:
+ *   max(0, Kas Usaha − Modal Awal Ditahan − Utang 30 Hari − Biaya Tetap Bulanan − Cadangan 10% Omzet)
  */
 export function calcCashPosition(
   orders: Order[],
   expenses: Expense[],
-  now: number = Date.now()
+  now: number = Date.now(),
+  initialCash: number = 0,
+  monthlyFixedCosts: number = 0
 ) {
   const ms30 = 30 * 86400000;
 
-  const allPaidRev = orders
-    .filter((o) => !o.voided && o.paymentStatus === "lunas")
-    .reduce((s, o) => s + o.subtotal, 0);
+  const allCashIn = orders
+    .filter((o) => !o.voided)
+    .reduce((s, o) => {
+      if (o.paymentStatus === "lunas") {
+        return s + Math.max(0, o.subtotal - (o.discount ?? 0) - o.adminFee - o.shippingCost);
+      }
+      if (o.paymentStatus === "sebagian" && o.payments && o.payments.length > 0) {
+        return s + o.payments.reduce((pSum, pay) => pSum + pay.amount, 0);
+      }
+      return s;
+    }, 0);
 
-  const allPaidExp = expenses
-    .filter((e) => !e.isPrive && e.paid)
+  const allCashOut = expenses
+    .filter((e) => e.paid)
     .reduce((s, e) => s + e.amount, 0);
 
-  const kasEst = allPaidRev - allPaidExp;
+  const kasEst = initialCash + allCashIn - allCashOut;
 
-  // Biaya wajib 30 hari ke depan: beban non-prive yang belum lunas
+  // 1. Modal kerja / modal awal yang dijaga agar usaha tetap berputar
+  const protectedCapital = Math.max(0, initialCash);
+
+  // 2. Utang usaha 30 hari ke depan (pengeluaran non-prive belum lunas)
   const upcomingDebt = expenses
     .filter((e) => {
       if (e.isPrive || e.paid) return false;
@@ -468,7 +543,10 @@ export function calcCashPosition(
     })
     .reduce((s, e) => s + e.amount, 0);
 
-  // Cadangan kas: 10% dari pendapatan bersih 30 hari
+  // 3. Biaya tetap bulanan (sewa, gaji, listrik dari Pengaturan Usaha)
+  const fixedCosts30 = Math.max(0, monthlyFixedCosts);
+
+  // 4. Cadangan darurat: 10% dari pendapatan bersih 30 hari
   const paid30 = orders.filter((o) =>
     !o.voided && o.paymentStatus === "lunas" && new Date(o.date).getTime() >= now - ms30
   );
@@ -478,9 +556,21 @@ export function calcCashPosition(
   );
   const cadangan = Math.round(rev30 * 0.10);
 
-  const uangAman = Math.max(0, kasEst - upcomingDebt - cadangan);
+  const totalReserved = protectedCapital + upcomingDebt + fixedCosts30 + cadangan;
+  const uangAman = Math.max(0, kasEst - totalReserved);
 
-  return { kasEst, upcomingDebt, cadangan, uangAman };
+  return {
+    initialCash,
+    protectedCapital,
+    allCashIn,
+    allCashOut,
+    kasEst,
+    upcomingDebt,
+    fixedCosts30,
+    cadangan,
+    totalReserved,
+    uangAman,
+  };
 }
 
 /**

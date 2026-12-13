@@ -61,9 +61,9 @@ export function Logo({
       <div className="flex flex-col">
         <div className="flex items-center gap-1.5">
           <span
-            className={`font-black tracking-tight ${conf.title} bg-gradient-to-r from-blue-700 via-indigo-600 to-violet-600 bg-clip-text text-transparent`}
+            className={`font-black tracking-tight ${conf.title} text-[hsl(var(--foreground))]`}
           >
-            Usaha<span className="text-indigo-500">.in</span>
+            Usaha<span className="text-blue-600 dark:text-blue-400">.in</span>
           </span>
           {badge && (
             <span className="text-[9.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 leading-none">

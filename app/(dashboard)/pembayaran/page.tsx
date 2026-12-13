@@ -4,6 +4,7 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageIntro } from "@/components/ui/PageIntro";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Hint } from "@/components/ui/Hint";
+import { NumberInput } from "@/components/ui/NumberInput";
 import { usePermission } from "@/hooks/usePermission";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useStore } from "@/lib/store";
@@ -97,9 +98,14 @@ function RecordPaymentModal({ order, onClose }: { order: Order; onClose: () => v
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-[hsl(var(--card))] rounded-2xl border border-[hsl(var(--border))] shadow-2xl w-full max-w-md p-6 animate-fade-in">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="relative bg-[hsl(var(--card))] rounded-2xl border border-[hsl(var(--border))] shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 animate-fade-in"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between mb-5">
           <h2 className="font-bold text-base flex items-center gap-2">
             <Banknote className="w-5 h-5 text-blue-500" /> Catat Pembayaran
@@ -137,9 +143,9 @@ function RecordPaymentModal({ order, onClose }: { order: Order; onClose: () => v
             <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">
               Nominal Dibayar (Rp) *
             </label>
-            <input
-              type="number" min={1} max={remaining} value={amount}
-              onChange={(e) => { setAmount(+e.target.value); setError(""); }}
+            <NumberInput
+              min={1} max={remaining} value={amount}
+              onChange={(val) => { setAmount(val); setError(""); }}
               className={`w-full px-3 py-2 rounded-lg border bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 ${error ? "border-red-500 focus:ring-red-500/30" : "border-[hsl(var(--border))] focus:ring-blue-500/30"}`}
             />
             {error && <p className="text-[11px] text-red-500 mt-0.5">{error}</p>}
@@ -204,8 +210,6 @@ export default function PembayaranPage() {
     [rawOrders, activeTenantId]
   );
   const addToast = useStore((s) => s.addToast);
-
-  if (!canView) redirect("/tidak-ada-akses");
 
   const [filterStatus, setFilterStatus] = useState<PaymentStatus | "">("");
   const [filterBucket, setFilterBucket] = useState<AgeBucket | "">("");
@@ -273,10 +277,11 @@ export default function PembayaranPage() {
     <DashboardLayout
       title="Tagihan dan Utang"
       subtitle={`${unpaid.length} tagihan belum lunas — total ${formatRp(totalPiutang)}`}
+      requiredModule="pembayaran"
     >
       {/* Page Intro with Help Tips */}
       <PageIntro
-        title="Tagihan & Piutang Penjualan"
+        title="Tagihan & Utang"
         description="Pantau seluruh tagihan pesanan yang belum lunas dari pembeli, umur jatuh tempo piutang, dan catat pelunasan pembayaran secara bertahap."
         badge={`${unpaid.length} Tagihan Aktif`}
         helpTips={[
@@ -342,11 +347,19 @@ export default function PembayaranPage() {
       {filtered.length === 0 ? (
         <EmptyState
           icon={<CheckCircle2 className="w-7 h-7 text-emerald-500" />}
-          title={filterStatus || filterBucket ? "Tidak Ada Tagihan Sesuai Filter" : "Semua Tagihan Sudah Lunas!"}
+          title={
+            filterStatus || filterBucket
+              ? "Tidak Ada Tagihan Sesuai Filter"
+              : orders.length === 0
+                ? "Belum Ada Tagihan"
+                : "Semua Tagihan Sudah Lunas!"
+          }
           description={
             filterStatus || filterBucket
               ? "Tidak ada tagihan yang cocok dengan pilihan filter saat ini. Coba klik 'Reset Filter'."
-              : "Luar biasa! Tidak ada tagihan piutang pembeli yang tertunggak saat ini. Seluruh transaksi berstatus lunas."
+              : orders.length === 0
+                ? "Belum ada transaksi penjualan tempo yang tercatat. Tagihan pembeli yang belum lunas akan muncul di sini."
+                : "Tidak ada tagihan piutang pembeli yang tertunggak saat ini. Seluruh transaksi berstatus lunas."
           }
           secondaryActionText={filterStatus || filterBucket ? "Reset Filter" : undefined}
           onSecondaryAction={() => { setFilterStatus(""); setFilterBucket(""); }}

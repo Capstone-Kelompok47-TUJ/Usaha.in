@@ -7,10 +7,11 @@ import { formatDate, formatRp } from "@/lib/finance";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageIntro } from "@/components/ui/PageIntro";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { NumberInput } from "@/components/ui/NumberInput";
 import { redirect } from "next/navigation";
 import {
   Search, X, Plus, ExternalLink, Package, Calendar,
-  AlertTriangle, Ban, ChevronRight, ChevronDown, Sparkles,
+  AlertTriangle, Ban, ChevronRight, ChevronDown, Sparkles, Store, Truck, ShieldCheck,
 } from "lucide-react";
 import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
@@ -295,9 +296,11 @@ function AddManualOrderModal({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState<1 | 2>(1);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [payNow, setPayNow] = useState(true);
+  const [deliveryMode, setDeliveryMode] = useState<"pickup" | "delivery">("pickup");
+  const [shippingPayer, setShippingPayer] = useState<"buyer" | "seller">("buyer");
+  const [shippingFee, setShippingFee] = useState(0);
   const [dueDate, setDueDate] = useState("");
   const [discount, setDiscount] = useState(0);
-  const [shippingCost, setShippingCost] = useState(0);
   const [note, setNote] = useState("");
   const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
   const [items, setItems] = useState<OrderItem[]>([
@@ -326,8 +329,29 @@ function AddManualOrderModal({ onClose }: { onClose: () => void }) {
   }
 
   const subtotal = items.reduce((s, it) => s + it.qty * it.unitPrice, 0);
+  const totalCogs = items.reduce((s, it) => {
+    const prod = products.find((p) => p.id === it.productId);
+    const unitCost = prod?.avgCost ?? prod?.buyPrice ?? 0;
+    return s + it.qty * unitCost;
+  }, 0);
   const adminFee = 0;
-  const totalDiterima = subtotal - discount - adminFee - shippingCost;
+
+  // Ongkir yang benar-benar memotong penerimaan penjual hanya jika Perlu Dikirim & Ditanggung Penjual
+  const sellerShippingCost =
+    deliveryMode === "delivery" && shippingPayer === "seller" ? shippingFee : 0;
+  const buyerShippingCost =
+    deliveryMode === "delivery" && shippingPayer === "buyer" ? shippingFee : 0;
+
+  // Batas maksimal diskon + subsidi ongkir otomatis dari sistem (tidak boleh memotong modal pokok HPP)
+  const maxSafePotongan = Math.max(0, subtotal - totalCogs);
+  const totalSellerPotongan = discount + sellerShippingCost;
+  const remainingSafeForDiscount = Math.max(0, maxSafePotongan - sellerShippingCost);
+  const remainingSafeForShipping = Math.max(0, maxSafePotongan - discount);
+  const exceedsSafeMargin = totalSellerPotongan > maxSafePotongan;
+
+  const totalDiterima = subtotal - discount - adminFee - sellerShippingCost;
+  const totalBayarPembeli = subtotal - discount + buyerShippingCost;
+  const estimatedProfit = subtotal - totalCogs - discount - sellerShippingCost;
 
   function validateItems() {
     const errs: Record<string, string> = {};
@@ -347,9 +371,21 @@ function AddManualOrderModal({ onClose }: { onClose: () => void }) {
     if (items.some((it) => it.qty <= 0)) errs.items = "Jumlah setiap barang harus lebih dari 0.";
     if (items.some((it) => it.unitPrice <= 0)) errs.items = "Harga setiap barang harus lebih dari 0.";
     if (!payNow && !dueDate) errs.dueDate = "Pilih tanggal jatuh tempo untuk penjualan tempo.";
-    if (totalDiterima < 0) errs.amount = "Total yang diterima tidak boleh kurang dari Rp0. Kurangi diskon atau ongkir.";
+    if (exceedsSafeMargin) {
+      errs.amount = `Total diskon + ongkir ditanggung penjual (${formatRp(totalSellerPotongan)}) melebihi batas margin aman (${formatRp(maxSafePotongan)}). Kurangi potongan atau ubah ongkir ke Ditanggung Pembeli.`;
+    } else if (totalDiterima < 0) {
+      errs.amount = "Total yang diterima tidak boleh kurang dari Rp0. Kurangi diskon atau ongkir.";
+    }
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
+
+    const noteParts: string[] = [];
+    if (deliveryMode === "pickup") {
+      noteParts.push("Ambil di toko");
+    } else if (shippingFee > 0 && shippingPayer === "buyer") {
+      noteParts.push(`Ongkir ${formatRp(shippingFee)} (ditanggung pembeli)`);
+    }
+    if (note.trim()) noteParts.push(note.trim());
 
     addOrder({
       date,
@@ -357,17 +393,19 @@ function AddManualOrderModal({ onClose }: { onClose: () => void }) {
       subtotal,
       discount,
       adminFee,
-      shippingCost,
+      shippingCost: sellerShippingCost,
       paymentStatus: payNow ? "lunas" : "belum",
-      shipmentStatus: "baru",
+      shipmentStatus: deliveryMode === "pickup" ? "selesai" : "baru",
       dueDate: !payNow ? dueDate : undefined,
-      note: note || undefined,
+      note: noteParts.length > 0 ? noteParts.join(" · ") : undefined,
     });
     if (keepOpen) {
       setPayNow(true);
+      setDeliveryMode("pickup");
+      setShippingPayer("buyer");
+      setShippingFee(0);
       setDueDate("");
       setDiscount(0);
-      setShippingCost(0);
       setNote("");
       setDate(new Date().toISOString().split("T")[0]);
       setItems([{ productId: products[0]?.id ?? "", qty: 1, unitPrice: products[0]?.sellPrice ?? 0 }]);
@@ -391,12 +429,23 @@ function AddManualOrderModal({ onClose }: { onClose: () => void }) {
     saveOrder(false);
   }
 
-
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-[hsl(var(--card))] rounded-2xl border border-[hsl(var(--border))] shadow-2xl w-full max-w-2xl p-6 animate-fade-in my-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="relative bg-[hsl(var(--card))] rounded-2xl border border-[hsl(var(--border))] shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 animate-fade-in"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between mb-5">
           <div>
             <h2 className="font-bold text-base">Input Penjualan</h2>
@@ -435,29 +484,47 @@ function AddManualOrderModal({ onClose }: { onClose: () => void }) {
               </button>
             </div>
             {errors.items && <p className="text-[11px] text-red-500 mb-1">{errors.items}</p>}
-            <div className="space-y-2">
+            <div className="hidden sm:grid sm:grid-cols-[1fr_76px_118px_28px] gap-2 text-[11px] font-medium text-[hsl(var(--muted-fg))] mb-1 px-0.5">
+              <span>Produk</span>
+              <span>Jumlah</span>
+              <span>Harga Satuan</span>
+              <span />
+            </div>
+            <div className="space-y-2.5">
               {items.map((item, idx) => (
-                <div key={idx} className="grid grid-cols-[1fr_70px_110px_auto] gap-2 items-center">
-                  <ProductAutocomplete
-                    products={products}
-                    selectedId={item.productId}
-                    row={idx}
-                    onSelect={(productId) => updateItem(idx, "productId", productId)}
-                  />
-                  <input type="number" min={1} value={item.qty}
-                    aria-label={`Jumlah baris ${idx + 1}`}
-                    onChange={(e) => updateItem(idx, "qty", +e.target.value)}
-                    className="px-2.5 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs focus:outline-none focus:ring-1 focus:ring-blue-500/30"
-                    placeholder="Contoh: 2" />
-                  <input type="number" min={0} value={item.unitPrice}
-                    aria-label={`Harga satuan baris ${idx + 1}`}
-                    onChange={(e) => updateItem(idx, "unitPrice", +e.target.value)}
-                    className="px-2.5 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs focus:outline-none focus:ring-1 focus:ring-blue-500/30"
-                    placeholder="Contoh: 25000" />
-                  <button type="button" onClick={() => removeItem(idx)}
-                    className="p-1.5 rounded-lg text-[hsl(var(--muted-fg))] hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-[1fr_76px_118px_auto] gap-2 items-center">
+                  <div>
+                    <span className="sm:hidden text-[11px] font-medium text-[hsl(var(--muted-fg))] block mb-1">Produk</span>
+                    <ProductAutocomplete
+                      products={products}
+                      selectedId={item.productId}
+                      row={idx}
+                      onSelect={(productId) => updateItem(idx, "productId", productId)}
+                    />
+                  </div>
+                  <div className="grid grid-cols-[1fr_1fr_auto] sm:contents gap-2 items-end">
+                    <div>
+                      <span className="sm:hidden text-[11px] font-medium text-[hsl(var(--muted-fg))] block mb-1">Jumlah</span>
+                      <NumberInput min={1} value={item.qty}
+                        aria-label={`Jumlah baris ${idx + 1}`}
+                        onChange={(val) => updateItem(idx, "qty", val)}
+                        className="w-full px-2.5 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                        placeholder="Qty" />
+                    </div>
+                    <div>
+                      <span className="sm:hidden text-[11px] font-medium text-[hsl(var(--muted-fg))] block mb-1">Harga (Rp)</span>
+                      <NumberInput min={0} value={item.unitPrice}
+                        aria-label={`Harga satuan baris ${idx + 1}`}
+                        onChange={(val) => updateItem(idx, "unitPrice", val)}
+                        className="w-full px-2.5 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                        placeholder="Harga" />
+                    </div>
+                    <button type="button" onClick={() => removeItem(idx)}
+                      aria-label={`Hapus baris ${idx + 1}`}
+                      className="p-2 sm:p-1.5 rounded-lg text-[hsl(var(--muted-fg))] hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -513,50 +580,253 @@ function AddManualOrderModal({ onClose }: { onClose: () => void }) {
             )}
           </div>
           <div>
+            <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-2">Pengambilan / Pengiriman</label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeliveryMode("pickup");
+                  setShippingFee(0);
+                  setErrors((e) => ({ ...e, amount: "" }));
+                }}
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-2.5 ${
+                  deliveryMode === "pickup"
+                    ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200"
+                    : "border-[hsl(var(--border))] text-[hsl(var(--muted-fg))] hover:border-blue-300"
+                }`}
+              >
+                <Store className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs font-bold">Ambil di Toko (Langsung Selesai)</div>
+                  <div className="text-[11px] opacity-80">Pembeli datang langsung, tanpa ongkir &amp; langsung selesai.</div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeliveryMode("delivery")}
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-2.5 ${
+                  deliveryMode === "delivery"
+                    ? "border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200"
+                    : "border-[hsl(var(--border))] text-[hsl(var(--muted-fg))] hover:border-blue-300"
+                }`}
+              >
+                <Truck className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs font-bold">Perlu Dikirim (Kurir / Ekspedisi)</div>
+                  <div className="text-[11px] opacity-80">Masuk ke antrean Pengiriman &amp; bisa atur biaya ongkir.</div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* Ongkir (hanya muncul jika Perlu Dikirim) */}
+          {deliveryMode === "delivery" && (
+            <div className="p-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted))]/40 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[hsl(var(--foreground))]">
+                      Biaya Ongkir Kurir (Rp)
+                    </label>
+                    {shippingPayer === "seller" && (
+                      <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                        Maks. aman: {formatRp(remainingSafeForShipping)}
+                      </span>
+                    )}
+                  </div>
+                  <NumberInput
+                    min={0}
+                    value={shippingFee}
+                    onChange={(val) => {
+                      setShippingFee(val);
+                      if (errors.amount) setErrors((e) => ({ ...e, amount: "" }));
+                    }}
+                    className={`w-full px-3 py-2 rounded-lg border bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 ${
+                      shippingPayer === "seller" && exceedsSafeMargin
+                        ? "border-red-500 focus:ring-red-500/30"
+                        : "border-[hsl(var(--border))] focus:ring-blue-500/30"
+                    }`}
+                    placeholder="Contoh: 10000"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-[hsl(var(--foreground))] block mb-1">
+                    Ongkir Ditanggung Oleh
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShippingPayer("buyer");
+                        setErrors((e) => ({ ...e, amount: "" }));
+                      }}
+                      className={`flex-1 py-2 px-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
+                        shippingPayer === "buyer"
+                          ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
+                          : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-fg))]"
+                      }`}
+                    >
+                      Pembeli
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShippingPayer("seller")}
+                      className={`flex-1 py-2 px-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
+                        shippingPayer === "seller"
+                          ? "border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300"
+                          : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-fg))]"
+                      }`}
+                    >
+                      Penjual (Subsidi)
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p className="text-[11px] text-[hsl(var(--muted-fg))]">
+                {shippingPayer === "buyer"
+                  ? "Ongkir dibayar pembeli sehingga tidak memotong harga jual maupun margin produk tokomu."
+                  : `Ongkir ditanggung penjual akan memotong keuntungan transaksi. Batas maksimal aman diskon + subsidi ongkir: ${formatRp(maxSafePotongan)}.`}
+              </p>
+            </div>
+          )}
+
+          {/* Diskon & Catatan */}
+          <div>
             <button type="button" onClick={() => setShowAdvanced((open) => !open)}
               aria-expanded={showAdvanced}
-              className="min-h-11 flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-blue-300">
-              {showAdvanced ? "Sembunyikan" : "Atur diskon, ongkir, dan catatan"}
+              className="min-h-10 flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-blue-300 cursor-pointer">
+              {showAdvanced ? "Sembunyikan diskon & catatan" : "Atur diskon & catatan"}
               <ChevronRight className={`w-4 h-4 transition-transform ${showAdvanced ? "rotate-90" : ""}`} />
             </button>
             {showAdvanced && (
               <div className="mt-2 space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">Diskon Penjual (Rp)</label>
-              <input type="number" min={0} value={discount} onChange={(e) => setDiscount(+e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                placeholder="Contoh: 5000" />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">Ongkir Ditanggung Penjual (Rp)</label>
-              <input type="number" min={0} value={shippingCost} onChange={(e) => setShippingCost(+e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                placeholder="Contoh: 10000" />
-            </div>
-          </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[hsl(var(--muted-fg))]">Diskon Penjual (Rp)</label>
+                    <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                      Batas aman maks: {formatRp(remainingSafeForDiscount)}
+                    </span>
+                  </div>
+                  <NumberInput
+                    min={0}
+                    max={remainingSafeForDiscount}
+                    value={discount}
+                    onChange={(val) => {
+                      setDiscount(val);
+                      if (errors.amount) setErrors((e) => ({ ...e, amount: "" }));
+                    }}
+                    className={`w-full px-3 py-2 rounded-lg border bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 ${
+                      exceedsSafeMargin
+                        ? "border-red-500 focus:ring-red-500/30"
+                        : "border-[hsl(var(--border))] focus:ring-blue-500/30"
+                    }`}
+                    placeholder="Contoh: 2000"
+                  />
+                </div>
 
-          {/* Rincian biaya */}
-          <div className="rounded-xl bg-[hsl(var(--muted))] p-3 text-xs space-y-1.5">
-            <div className="flex justify-between"><span className="text-[hsl(var(--muted-fg))]">Subtotal</span><span>{formatRp(subtotal)}</span></div>
-            {discount > 0 && <div className="flex justify-between"><span className="text-[hsl(var(--muted-fg))]">Diskon</span><span className="text-red-500">−{formatRp(discount)}</span></div>}
-
-            {shippingCost > 0 && <div className="flex justify-between"><span className="text-[hsl(var(--muted-fg))]">Ongkir</span><span className="text-red-500">−{formatRp(shippingCost)}</span></div>}
-            <div className="h-px bg-[hsl(var(--border))]" />
-            <div className="flex justify-between font-bold"><span>Total Diterima</span><span className="text-emerald-600 dark:text-emerald-400">{formatRp(totalDiterima)}</span></div>
-          </div>
-
-          {/* Catatan */}
-          <div>
-            <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">Catatan (opsional)</label>
-            <input type="text" value={note} onChange={(e) => setNote(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-              placeholder="Contoh: Pesanan diambil sore ini" />
-          </div>
+                {/* Catatan */}
+                <div>
+                  <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">Catatan (opsional)</label>
+                  <input type="text" value={note} onChange={(e) => setNote(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    placeholder="Contoh: Pesanan diambil sore ini" />
+                </div>
               </div>
             )}
           </div>
-          {errors.amount && <p className="text-xs text-red-600" role="alert">{errors.amount}</p>}
+
+          {/* Peringatan Proteksi Margin */}
+          {exceedsSafeMargin && (
+            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
+              <div className="flex-1 space-y-1.5">
+                <p className="font-bold">Melebihi batas margin aman (potensi rugi modal!)</p>
+                <p className="leading-relaxed">
+                  Total diskon + ongkir ditanggung penjual ({formatRp(totalSellerPotongan)}) melebihi batas margin aman ({formatRp(maxSafePotongan)}). Kurangi potongan atau ubah ongkir menjadi <strong>Ditanggung Pembeli</strong>.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  {deliveryMode === "delivery" && shippingPayer === "seller" && (
+                    <button
+                      type="button"
+                      onClick={() => setShippingPayer("buyer")}
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-red-300 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 cursor-pointer"
+                    >
+                      Ubah Ongkir ke Pembeli
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (deliveryMode === "delivery" && shippingPayer === "seller") {
+                        const cappedDiscount = Math.min(discount, maxSafePotongan);
+                        setDiscount(cappedDiscount);
+                        setShippingFee(Math.max(0, maxSafePotongan - cappedDiscount));
+                      } else {
+                        setDiscount(maxSafePotongan);
+                      }
+                      setErrors((e) => ({ ...e, amount: "" }));
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 cursor-pointer"
+                  >
+                    Sesuaikan ke Batas Aman ({formatRp(maxSafePotongan)})
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Rincian biaya & proteksi laba (selalu tampil di Langkah 2) */}
+          <div className="rounded-xl bg-[hsl(var(--muted))] p-3.5 text-xs space-y-1.5 border border-[hsl(var(--border))]">
+            <div className="flex justify-between">
+              <span className="text-[hsl(var(--muted-fg))]">Subtotal Produk</span>
+              <span className="font-semibold">{formatRp(subtotal)}</span>
+            </div>
+            <div className="flex justify-between text-[11px]">
+              <span className="text-[hsl(var(--muted-fg))]">Modal Pokok (HPP) · Batas Aman Potongan</span>
+              <span className="text-[hsl(var(--muted-fg))]">
+                {formatRp(totalCogs)} · <strong className="text-blue-600 dark:text-blue-400">Maks. {formatRp(maxSafePotongan)}</strong>
+              </span>
+            </div>
+            {discount > 0 && (
+              <div className="flex justify-between">
+                <span className="text-[hsl(var(--muted-fg))]">Diskon Penjual</span>
+                <span className="text-red-500 font-semibold">−{formatRp(discount)}</span>
+              </div>
+            )}
+            {buyerShippingCost > 0 && (
+              <div className="flex justify-between">
+                <span className="text-[hsl(var(--muted-fg))]">Ongkir (Ditanggung Pembeli)</span>
+                <span className="text-blue-600 dark:text-blue-400 font-semibold">+{formatRp(buyerShippingCost)}</span>
+              </div>
+            )}
+            {sellerShippingCost > 0 && (
+              <div className="flex justify-between">
+                <span className="text-[hsl(var(--muted-fg))]">Ongkir (Ditanggung Penjual)</span>
+                <span className="text-red-500 font-semibold">−{formatRp(sellerShippingCost)}</span>
+              </div>
+            )}
+            <div className="h-px bg-[hsl(var(--border))]" />
+            {buyerShippingCost > 0 && (
+              <div className="flex justify-between text-[hsl(var(--muted-fg))]">
+                <span>Total Dibayar Pembeli (termasuk ongkir)</span>
+                <span className="font-semibold text-[hsl(var(--foreground))]">{formatRp(totalBayarPembeli)}</span>
+              </div>
+            )}
+            <div className="flex justify-between font-bold text-sm">
+              <span>Total Diterima Toko</span>
+              <span className="text-emerald-600 dark:text-emerald-400">{formatRp(totalDiterima)}</span>
+            </div>
+            <div className="flex justify-between items-center pt-1 text-[11px]">
+              <span className="text-[hsl(var(--muted-fg))] flex items-center gap-1">
+                <ShieldCheck className={`w-3.5 h-3.5 ${estimatedProfit >= 0 ? "text-emerald-500" : "text-red-500"}`} />
+                Estimasi Laba Transaksi Ini
+              </span>
+              <span className={`font-bold ${estimatedProfit >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                {formatRp(estimatedProfit)}
+              </span>
+            </div>
+          </div>
+          {errors.amount && !exceedsSafeMargin && <p className="text-xs text-red-600" role="alert">{errors.amount}</p>}
             </>
           )}
 
@@ -580,12 +850,14 @@ function AddManualOrderModal({ onClose }: { onClose: () => void }) {
             ) : (
               <>
                 <button type="button" onClick={() => saveOrder(true)}
-                  className="flex-1 py-2.5 rounded-xl border border-blue-600 text-blue-700 dark:text-blue-300 font-semibold text-sm transition-colors">
+                  disabled={exceedsSafeMargin}
+                  className="flex-1 py-2.5 rounded-xl border border-blue-600 text-blue-700 dark:text-blue-300 font-semibold text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
                   Simpan dan Tambah Lagi
                 </button>
                 <button type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition-colors">
-                  Simpan Penjualan
+                  disabled={exceedsSafeMargin}
+                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm transition-colors cursor-pointer">
+                  {exceedsSafeMargin ? "Melebihi Batas Aman" : "Simpan Penjualan"}
                 </button>
               </>
             )}
@@ -808,8 +1080,6 @@ export default function PenjualanPage() {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
 
-  if (!canView) redirect("/tidak-ada-akses");
-
   // Filter + sembunyikan voided
   const filtered = orders.filter((o) => {
     if (o.voided) return false;
@@ -831,6 +1101,7 @@ export default function PenjualanPage() {
     <DashboardLayout
       title="Penjualan"
       subtitle={`${filtered.length} pesanan aktif`}
+      requiredModule="penjualan"
     >
       {/* Page Intro with Help and Action Bar */}
       <PageIntro

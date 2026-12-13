@@ -1,21 +1,22 @@
 "use client";
 
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { NumberInput } from "@/components/ui/NumberInput";
 import { KpiCard } from "@/components/dashboard/KpiCard";
 import { AlertPanel } from "@/components/dashboard/AlertPanel";
 import { SalesLineChart, TopProductsChart } from "@/components/dashboard/Charts";
+import { StrategyPlaybookCard } from "@/components/dashboard/StrategyPlaybookCard";
 import { EmployeeWidgets } from "@/components/dashboard/EmployeeWidgets";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useStore } from "@/lib/store";
 import { calcKpi, formatRp, calcHealthScore, calcCashPosition } from "@/lib/finance";
 import {
-  DollarSign, TrendingUp, ShoppingCart, CreditCard,
+  TrendingUp, ShoppingCart, CreditCard,
   Banknote, ShieldCheck, ChevronDown, ChevronUp,
-  AlertTriangle, Activity,
+  AlertTriangle, Activity, Wallet,
 } from "lucide-react";
 import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
-import type { Expense, ExpenseCategory, Order, Product } from "@/types";
 
 type Period = "daily" | "weekly" | "monthly";
 
@@ -27,6 +28,9 @@ function HealthScoreCard({ now }: { now: number }) {
   const rawOrders = useStore((s) => s.orders);
   const rawExpenses = useStore((s) => s.expenses);
   const rawProducts = useStore((s) => s.products);
+  const expenseCategories = useStore((s) => s.expenseCategories);
+  const getActiveTenant = useStore((s) => s.getActiveTenant);
+  const activeTenant = getActiveTenant();
   const activeTenantId = useStore((s) => s.activeTenantId);
   const orders = useMemo(
     () => rawOrders.filter((o) => o.tenantId === activeTenantId),
@@ -40,13 +44,11 @@ function HealthScoreCard({ now }: { now: number }) {
     () => rawProducts.filter((p) => p.tenantId === activeTenantId),
     [rawProducts, activeTenantId]
   );
-  const expenseCategories = useStore((s) => s.expenseCategories);
-
-  const [open, setOpen] = useState(false);
+  const initialCash = activeTenant?.businessSettings?.initialCash ?? 0;
 
   const score = useMemo(
-    () => calcHealthScore(orders, expenses, products, expenseCategories, now),
-    [orders, expenses, products, expenseCategories, now]
+    () => calcHealthScore(orders, expenses, products, expenseCategories, now, initialCash),
+    [orders, expenses, products, expenseCategories, now, initialCash]
   );
   const weakestComponent = score.components.reduce((weakest, component) =>
     component.score < weakest.score ? component : weakest
@@ -77,14 +79,10 @@ function HealthScoreCard({ now }: { now: number }) {
   };
 
   return (
-    <div className="card">
-      <button
-        className="w-full flex items-center justify-between"
-        aria-expanded={open}
-        aria-label={`${open ? "Sembunyikan" : "Lihat"} rincian kesehatan usaha`}
-        onClick={() => setOpen((o) => !o)}>
+    <div className="card h-full flex flex-col">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className={`w-14 h-14 rounded-2xl flex items-center justify-center text-white font-black text-xl ${bgMap[score.color]}`}>
+          <div className={`w-14 h-14 rounded-2xl flex items-center justify-center text-white font-black text-xl shrink-0 ${bgMap[score.color]}`}>
             {score.hasData ? score.total : "—"}
           </div>
           <div className="text-left">
@@ -93,68 +91,68 @@ function HealthScoreCard({ now }: { now: number }) {
             <p className="text-xs text-[hsl(var(--muted-fg))]">dari 100 poin</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-[hsl(var(--muted-fg))]">Rincian</span>
-          {open ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-        </div>
-      </button>
+        <Link
+          href="/analitik"
+          className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+        >
+          Lihat Analisis →
+        </Link>
+      </div>
       <p className="mt-3 text-xs text-[hsl(var(--muted-fg))]">{advice}</p>
 
-      {open && (
-        <div className="mt-4 pt-4 border-t border-[hsl(var(--border))] space-y-3">
-          {score.components.map((c) => {
-            const linkMap: Record<string, { href: string; label: string }> = {
-              "Margin Bersih": { href: "/keuangan", label: "Buka Laba/Rugi" },
-              "Perputaran Stok": { href: "/stok", label: "Kelola Stok" },
-              "Perputaran Persediaan (DIO)": { href: "/stok", label: "Kelola Stok" },
-              "Umur Piutang": { href: "/pembayaran", label: "Tagih Piutang" },
-              "Kelancaran Piutang": { href: "/pembayaran", label: "Tagih Piutang" },
-              "Kas Runway": { href: "/keuangan", label: "Arus Kas" },
-              "Ketahanan Kas (Runway)": { href: "/keuangan", label: "Arus Kas" },
-            };
-            const target = linkMap[c.name];
+      <div className="mt-4 pt-4 border-t border-[hsl(var(--border))] space-y-3">
+        {score.components.map((c) => {
+          const linkMap: Record<string, { href: string; label: string }> = {
+            "Margin Bersih": { href: "/keuangan", label: "Buka Laba/Rugi" },
+            "Perputaran Stok": { href: "/stok", label: "Kelola Stok" },
+            "Perputaran Persediaan (DIO)": { href: "/stok", label: "Kelola Stok" },
+            "Umur Piutang": { href: "/pembayaran", label: "Tagih Piutang" },
+            "Kelancaran Piutang": { href: "/pembayaran", label: "Tagih Piutang" },
+            "Kas Runway": { href: "/keuangan", label: "Arus Kas" },
+            "Ketahanan Kas (Runway)": { href: "/keuangan", label: "Arus Kas" },
+          };
+          const target = linkMap[c.name];
 
-            return (
-              <div key={c.name}>
-                <div className="flex items-center justify-between mb-1">
-                  <div>
-                    <span className="text-xs font-semibold">{c.name}</span>
-                    <span className="text-[10px] text-[hsl(var(--muted-fg))] ml-1">
-                      ({typeof c.weight === "number" ? `${c.weight}%` : c.weight})
-                    </span>
-                  </div>
-                  <span
-                    className={`text-xs font-bold ${
-                      c.score >= 80 ? "text-emerald-600" : c.score >= 60 ? "text-amber-600" : "text-red-600"
-                    }`}
-                  >
-                    {c.score}/100
+          return (
+            <div key={c.name}>
+              <div className="flex items-center justify-between mb-1">
+                <div>
+                  <span className="text-xs font-semibold">{c.name}</span>
+                  <span className="text-[10px] text-[hsl(var(--muted-fg))] ml-1">
+                    ({typeof c.weight === "number" ? `${c.weight}%` : c.weight})
                   </span>
                 </div>
-                <div className="h-2 rounded-full bg-[hsl(var(--muted))] overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      c.score >= 80 ? "bg-emerald-500" : c.score >= 60 ? "bg-amber-500" : "bg-red-500"
-                    }`}
-                    style={{ width: `${c.score}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between mt-1">
-                  <p className="text-[10px] text-[hsl(var(--muted-fg))] truncate">{c.detail}</p>
-                  {target && (
-                    <Link
-                      href={target.href}
-                      className="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline shrink-0 ml-2"
-                    >
-                      {target.label} →
-                    </Link>
-                  )}
-                </div>
+                <span
+                  className={`text-xs font-bold ${
+                    c.score >= 80 ? "text-emerald-600" : c.score >= 60 ? "text-amber-600" : "text-red-600"
+                  }`}
+                >
+                  {c.score}/100
+                </span>
               </div>
-            );
-          })}
-        </div>
-      )}
+              <div className="h-2 rounded-full bg-[hsl(var(--muted))] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    c.score >= 80 ? "bg-emerald-500" : c.score >= 60 ? "bg-amber-500" : "bg-red-500"
+                  }`}
+                  style={{ width: `${c.score}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between mt-1">
+                <p className="text-[10px] text-[hsl(var(--muted-fg))] truncate">{c.detail}</p>
+                {target && (
+                  <Link
+                    href={target.href}
+                    className="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline shrink-0 ml-2"
+                  >
+                    {target.label} →
+                  </Link>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -166,20 +164,30 @@ function HealthScoreCard({ now }: { now: number }) {
 function RecordPriveModal({
   onClose,
   safeAmount,
+  availableCash,
 }: {
   onClose: () => void;
   safeAmount: number;
+  availableCash: number;
 }) {
   const addExpense = useStore((s) => s.addExpense);
   const addToast = useStore((s) => s.addToast);
   const [amount, setAmount] = useState(safeAmount > 0 ? safeAmount : 0);
   const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
   const [note, setNote] = useState("");
+  const exceedsCash = amount > availableCash;
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (amount <= 0) {
       addToast("Nominal penarikan harus lebih dari 0", "error");
+      return;
+    }
+    if (amount > availableCash) {
+      addToast(
+        `Kas usaha tidak mencukupi (tersedia ${formatRp(Math.max(0, availableCash))}).`,
+        "error"
+      );
       return;
     }
     addExpense({
@@ -190,13 +198,18 @@ function RecordPriveModal({
       isPrive: true,
       note: note.trim() || "Pengambilan uang pribadi pemilik (Prive)",
     });
-    addToast(`Pengambilan uang pribadi ${formatRp(amount)} berhasil dicatat`, "success");
     onClose();
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
-      <div className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="bg-[hsl(var(--card))] border border-[hsl(var(--border))] rounded-2xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl space-y-4 animate-fade-in"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-3">
           <h3 className="font-bold text-base text-[hsl(var(--foreground))]">Catat Pengambilan Uang Pribadi</h3>
           <button onClick={onClose} className="p-1 rounded-lg text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))]">
@@ -205,9 +218,19 @@ function RecordPriveModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs">
-            Uang yang aman ditarik saat ini: <strong>{formatRp(safeAmount)}</strong>. Penarikan ini otomatis dicatat ke pos <strong>Prive</strong> (tidak mengurangi laba operasional).
+          <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs space-y-1">
+            <div>
+              Kas usaha tersedia: <strong>{formatRp(availableCash)}</strong> · Uang aman ditarik: <strong>{formatRp(safeAmount)}</strong>.
+            </div>
+            <div>
+              Penarikan ini otomatis dicatat ke pos <strong>Prive</strong> (tidak mengurangi laba operasional).
+            </div>
           </div>
+          {exceedsCash && (
+            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs">
+              Nominal melebihi Kas Usaha tersedia ({formatRp(Math.max(0, availableCash))}).
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-[hsl(var(--foreground))]">Tanggal Penarikan</label>
@@ -222,12 +245,11 @@ function RecordPriveModal({
 
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-[hsl(var(--foreground))]">Nominal yang Diambil (Rp)</label>
-            <input
-              type="number"
-              min="1000"
-              step="10000"
+            <NumberInput
+              min={1000}
+              step={10000}
               value={amount}
-              onChange={(e) => setAmount(parseFloat(e.target.value) || 0)}
+              onChange={setAmount}
               required
               className="w-full px-3.5 py-2.5 rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--card))] text-sm font-bold text-[hsl(var(--foreground))]"
             />
@@ -268,6 +290,8 @@ function RecordPriveModal({
 function SafeWithdrawCard({ now }: { now: number }) {
   const rawOrders = useStore((s) => s.orders);
   const rawExpenses = useStore((s) => s.expenses);
+  const getActiveTenant = useStore((s) => s.getActiveTenant);
+  const activeTenant = getActiveTenant();
   const activeTenantId = useStore((s) => s.activeTenantId);
   const orders = useMemo(
     () => rawOrders.filter((o) => o.tenantId === activeTenantId),
@@ -278,43 +302,64 @@ function SafeWithdrawCard({ now }: { now: number }) {
     [rawExpenses, activeTenantId]
   );
   const [showPriveModal, setShowPriveModal] = useState(false);
+  const initialCash = activeTenant?.businessSettings?.initialCash ?? 0;
+  const monthlyFixedCosts = useMemo(
+    () => (activeTenant?.businessSettings?.fixedCosts ?? []).reduce((s, fc) => s + fc.amount, 0),
+    [activeTenant]
+  );
 
   const data = useMemo(() => {
-    return calcCashPosition(orders, expenses, now);
-  }, [orders, expenses, now]);
+    return calcCashPosition(orders, expenses, now, initialCash, monthlyFixedCosts);
+  }, [orders, expenses, now, initialCash, monthlyFixedCosts]);
 
   return (
     <>
-      <div className={`card flex flex-col justify-between ${data.uangAman === 0 && data.kasEst < data.upcomingDebt + data.cadangan ? "border-red-200 dark:border-red-800/60" : ""}`}>
+      <div className={`card flex flex-col justify-between ${data.uangAman === 0 && data.kasEst <= data.totalReserved ? "border-amber-200 dark:border-amber-800/60" : ""}`}>
         <div>
           <div className="flex items-center gap-2 mb-2">
-            <ShieldCheck className={`w-5 h-5 ${data.uangAman > 0 ? "text-emerald-500" : "text-red-500"}`} />
+            <ShieldCheck className={`w-5 h-5 ${data.uangAman > 0 ? "text-emerald-500" : "text-amber-500"}`} />
             <div>
-              <p className="text-sm font-bold leading-tight">Uang yang Boleh Kamu Ambil</p>
-              <p className="text-[11px] text-[hsl(var(--muted-fg))]">Uang aman ditarik (Prive)</p>
+              <p className="text-sm font-bold leading-tight">Batas Aman Tarik Laba</p>
+              <p className="text-[11px] text-[hsl(var(--muted-fg))]">Dana pribadi yang aman ditarik agar usaha tetap lancar</p>
             </div>
             <Link href="/keuangan" className="ml-auto text-xs text-[hsl(var(--muted-fg))] hover:text-blue-500 flex items-center gap-0.5">
               Detail <ChevronDown className="w-3 h-3 rotate-[-90deg]" />
             </Link>
           </div>
-          <p className={`text-2xl font-black mb-3 ${data.uangAman > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+          <p className={`text-2xl font-black mb-3 ${data.uangAman > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
             {formatRp(data.uangAman)}
           </p>
           {data.uangAman === 0 && (
-            <div className="flex items-start gap-2 p-2.5 rounded-lg bg-red-50 dark:bg-red-950/20 text-red-700 dark:text-red-300 text-xs mb-3">
+            <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/25 text-amber-800 dark:text-amber-300 text-xs mb-3">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              <span>Kas usaha sedang diprioritaskan untuk kewajiban & cadangan operasional</span>
+              <span>Kas usaha masih ditahan untuk menjaga modal kerja, kewajiban, dan cadangan operasional toko.</span>
             </div>
           )}
-          <div className="space-y-1.5 text-xs">
+          <div className="space-y-1.5 text-xs border-t border-[hsl(var(--border))] pt-2.5">
             <div className="flex justify-between text-[hsl(var(--muted-fg))]">
-              <span>Kas Usaha Tersedia</span><span className="font-semibold text-[hsl(var(--foreground))]">{formatRp(data.kasEst)}</span>
+              <span>Kas Usaha Tersedia</span>
+              <span className="font-bold text-[hsl(var(--foreground))]">{formatRp(data.kasEst)}</span>
             </div>
             <div className="flex justify-between text-[hsl(var(--muted-fg))]">
-              <span>Kewajiban 30 hari</span><span className="font-semibold text-red-500">−{formatRp(data.upcomingDebt)}</span>
+              <span>(−) Modal Awal Ditahan</span>
+              <span className="font-semibold text-blue-600 dark:text-blue-400">−{formatRp(data.protectedCapital)}</span>
             </div>
             <div className="flex justify-between text-[hsl(var(--muted-fg))]">
-              <span>Cadangan Darurat (10%)</span><span className="font-semibold text-amber-600">−{formatRp(data.cadangan)}</span>
+              <span>(−) Utang Usaha 30 Hari</span>
+              <span className="font-semibold text-red-500">−{formatRp(data.upcomingDebt)}</span>
+            </div>
+            <div className="flex justify-between text-[hsl(var(--muted-fg))]">
+              <span className="flex items-center gap-1">
+                (−) Biaya Tetap Bulanan
+                <Link href="/pengaturan" className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline font-semibold">
+                  Atur
+                </Link>
+              </span>
+              <span className="font-semibold text-red-500">−{formatRp(data.fixedCosts30)}</span>
+            </div>
+            <div className="flex justify-between text-[hsl(var(--muted-fg))]">
+              <span>(−) Cadangan Darurat (10% Omzet)</span>
+              <span className="font-semibold text-amber-600">−{formatRp(data.cadangan)}</span>
             </div>
           </div>
         </div>
@@ -333,6 +378,7 @@ function SafeWithdrawCard({ now }: { now: number }) {
         <RecordPriveModal
           onClose={() => setShowPriveModal(false)}
           safeAmount={data.uangAman}
+          availableCash={data.kasEst}
         />
       )}
     </>
@@ -349,6 +395,9 @@ export default function DashboardPage() {
   const rawPurchases = useStore((s) => s.purchases);
   const rawExpenses = useStore((s) => s.expenses);
   const rawProducts = useStore((s) => s.products);
+  const expenseCategories = useStore((s) => s.expenseCategories);
+  const getActiveTenant = useStore((s) => s.getActiveTenant);
+  const activeTenant = getActiveTenant();
   const activeTenantId = useStore((s) => s.activeTenantId);
   const orders = useMemo(
     () => rawOrders.filter((o) => o.tenantId === activeTenantId),
@@ -373,7 +422,22 @@ export default function DashboardPage() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const kpi = calcKpi(orders, purchases, period, expenses, products);
+  const kpi = calcKpi(orders, purchases, period, expenses, products, expenseCategories);
+  const monthlyFixedCosts = useMemo(
+    () => (activeTenant?.businessSettings?.fixedCosts ?? []).reduce((s, fc) => s + fc.amount, 0),
+    [activeTenant]
+  );
+  const cashPos = useMemo(
+    () =>
+      calcCashPosition(
+        orders,
+        expenses,
+        now ?? 0,
+        activeTenant?.businessSettings?.initialCash ?? 0,
+        monthlyFixedCosts
+      ),
+    [orders, expenses, now, activeTenant, monthlyFixedCosts]
+  );
   const isOwner = user?.isOwner ?? false;
   const [chartsOpen, setChartsOpen] = useState(true);
 
@@ -395,6 +459,13 @@ export default function DashboardPage() {
       title={`Selamat datang, ${user?.name ?? "—"}`}
       subtitle={isOwner ? "Ringkasan performa bisnis Anda" : "Ringkasan aktivitas Anda"}
     >
+      {/* Strategy Playbook / Quest Board (Owner only, always at top) */}
+      {isOwner && (
+        <div className="mb-5">
+          <StrategyPlaybookCard now={now ?? 0} />
+        </div>
+      )}
+
       {/* Period Toggle (Owner only) */}
       {isOwner && (
         <div className="flex items-center gap-1 mb-5 p-1 bg-[hsl(var(--muted))] rounded-xl w-fit">
@@ -414,24 +485,44 @@ export default function DashboardPage() {
       {/* Owner Dashboard */}
       {isOwner && (
         <div className="space-y-5">
-          <div className="card flex items-start gap-3 border-blue-200 bg-gradient-to-r from-blue-50/80 to-[hsl(var(--card))] dark:border-blue-900/50 dark:from-blue-950/30">
-            <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300 shrink-0">
-              <Activity className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold">Ringkasan {activePeriodLabel.toLowerCase()}</h2>
-              <p className="text-sm text-[hsl(var(--foreground))] mt-1">
-                {kpi.netProfit >= 0
-                  ? `Laba bersih usahamu ${formatRp(kpi.netProfit)}.`
-                  : `Usahamu masih mencatat rugi ${formatRp(Math.abs(kpi.netProfit))}.`}
-                {" "}{revenueSummary}
-              </p>
-              {kpi.netProfit < 0 && (
-                <p className="text-xs text-[hsl(var(--muted-fg))] mt-1">
-                  Tidak apa-apa, mulai dengan memeriksa penjualan dan pengeluaran untuk mencari langkah perbaikan.
+          <div className="card flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-blue-200 bg-gradient-to-r from-blue-50/80 to-[hsl(var(--card))] dark:border-blue-900/50 dark:from-blue-950/30">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300 shrink-0">
+                <Activity className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold">Ringkasan {activePeriodLabel.toLowerCase()}</h2>
+                <p className="text-sm text-[hsl(var(--foreground))] mt-1">
+                  {kpi.netProfit >= 0
+                    ? `Laba bersih usahamu ${formatRp(kpi.netProfit)}.`
+                    : `Usahamu masih mencatat rugi ${formatRp(Math.abs(kpi.netProfit))}.`}
+                  {" "}{revenueSummary}
                 </p>
-              )}
+                {kpi.netProfit < 0 && (
+                  <p className="text-xs text-[hsl(var(--muted-fg))] mt-1">
+                    Tidak apa-apa, mulai dengan memeriksa penjualan dan pengeluaran untuk mencari langkah perbaikan.
+                  </p>
+                )}
+              </div>
             </div>
+
+            {/* Kas Usaha Tersedia Highlight */}
+            <Link
+              href="/keuangan"
+              className="shrink-0 px-4 py-3 rounded-xl bg-[hsl(var(--card))] border border-blue-200 dark:border-blue-800/70 hover:border-blue-400 transition-colors flex items-center gap-3 shadow-2xs"
+            >
+              <div className="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <Wallet className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-[11px] font-medium text-[hsl(var(--muted-fg))]">
+                  Kas Usaha Tersedia
+                </div>
+                <div className={`text-lg font-black leading-tight ${cashPos.kasEst > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                  {formatRp(cashPos.kasEst)}
+                </div>
+              </div>
+            </Link>
           </div>
 
           {/* Four key business figures */}
@@ -441,7 +532,7 @@ export default function DashboardPage() {
               value={kpi.revenue}
               isCurrency
               pct={kpi.pctRevenue}
-              icon={<DollarSign className="w-5 h-5" />}
+              icon={<Wallet className="w-5 h-5" />}
               color="blue"
             />
             <KpiCard

@@ -83,12 +83,11 @@ function AssignmentCard() {
           return (
             <span
               key={module.key}
-              className="text-[11px] px-2 py-0.5 rounded-full border font-medium"
-              style={{
-                background: level === "manage" ? "hsl(224 76% 93%)" : "hsl(220 14% 93%)",
-                color: level === "manage" ? "hsl(224 76% 30%)" : "hsl(220 10% 40%)",
-                borderColor: level === "manage" ? "hsl(224 76% 82%)" : "hsl(220 14% 82%)",
-              }}
+              className={`text-[11px] px-2.5 py-0.5 rounded-full border font-medium ${
+                level === "manage"
+                  ? "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800"
+                  : "bg-[hsl(var(--muted))] text-[hsl(var(--foreground))] border-[hsl(var(--border))]"
+              }`}
             >
               {module.label} · {level === "manage" ? "Kelola" : "Lihat"}
             </span>

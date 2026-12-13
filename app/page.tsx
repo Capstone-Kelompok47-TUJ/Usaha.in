@@ -2,31 +2,39 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/store";
 import {
-  ShoppingCart, Package, Warehouse, CreditCard, Truck, Users,
-  BarChart3, Bot, ArrowRight, CheckCircle2, Sparkles, Shield,
-  Layers, Zap, Clock, TrendingUp, ChevronRight, Moon, Sun,
-  Smartphone, Store, HelpCircle, Database, Globe,
-  UserCheck, Lock, RefreshCw, Check, Info, FileSpreadsheet,
-  PieChart, Activity, AlertTriangle, DollarSign, Tag, Scale, Settings
+  ShoppingCart, Warehouse, CreditCard,
+  Bot, ArrowRight, CheckCircle2, Sparkles,
+  ChevronRight, Moon, Sun,
+  PieChart, DollarSign, Flag,
+  Menu, X,
 } from "lucide-react";
 import { LogoIcon } from "@/components/ui/Logo";
 
 export default function LandingPage() {
-  const router = useRouter();
   const isAuthenticated = useStore((s) => s.isAuthenticated);
 
   const [dark, setDark] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"pencatatan" | "analitik" | "copilot" | "keuangan">("pencatatan");
   const [faqOpen, setFaqOpen] = useState<number | null>(null);
+
+  function jumpToPreviewTab(tab: "pencatatan" | "analitik" | "copilot" | "keuangan") {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+    const el = document.getElementById("preview");
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
 
   useEffect(() => {
     const stored = localStorage.getItem("theme");
     if (stored === "dark") {
       document.documentElement.classList.add("dark");
-      setDark(true);
+      const timer = window.setTimeout(() => setDark(true), 0);
+      return () => window.clearTimeout(timer);
     }
   }, []);
 
@@ -45,51 +53,64 @@ export default function LandingPage() {
   return (
     <div className="min-h-screen bg-[hsl(var(--background))] text-[hsl(var(--foreground))] transition-colors selection:bg-blue-600 selection:text-white">
       {/* 1. STICKY NAVBAR */}
-      <header className="sticky top-0 z-50 backdrop-blur-md bg-[hsl(var(--background))]/85 border-b border-[hsl(var(--border))]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <header className="sticky top-0 z-50 backdrop-blur-md bg-[hsl(var(--background))]/90 border-b border-[hsl(var(--border))]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
           {/* Logo */}
-          <Link href="/" className="flex items-center gap-3 group">
-            <LogoIcon className="w-9 h-9 group-hover:scale-105 transition-transform" size={36} />
+          <Link href="/" className="flex items-center gap-2.5 sm:gap-3 group shrink-0">
+            <LogoIcon className="w-8 h-8 sm:w-9 sm:h-9 group-hover:scale-105 transition-transform" size={36} />
             <div>
-              <div className="font-extrabold text-base tracking-tight leading-tight flex items-center gap-1.5">
+              <div className="font-extrabold text-sm sm:text-base tracking-tight leading-tight flex items-center gap-1.5 text-[hsl(var(--foreground))]">
                 Usaha.in
                 <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300">
                   UMKM
                 </span>
               </div>
-              <div className="text-[10px] text-[hsl(var(--muted-fg))] leading-none">
+              <div className="hidden sm:block text-[10px] text-[hsl(var(--muted-fg))] leading-none">
                 Sistem Operasional & Keuangan
               </div>
             </div>
           </Link>
 
           {/* Desktop Nav Links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[hsl(var(--muted-fg))]">
+          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-[hsl(var(--muted-fg))] whitespace-nowrap">
             <a href="#fitur" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
               Fitur Utama
             </a>
-            <a href="#analitik" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors flex items-center gap-1">
-              <PieChart className="w-3.5 h-3.5 text-blue-500" />
-              Analitik & PVM
-            </a>
-            <a href="#copilot" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors flex items-center gap-1">
-              <Bot className="w-3.5 h-3.5 text-purple-500" />
-              AI Copilot
-            </a>
-            <a href="#keuangan" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+            <button
+              type="button"
+              onClick={() => jumpToPreviewTab("analitik")}
+              className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors flex items-center gap-1.5 cursor-pointer"
+            >
+              <PieChart className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              Misi &amp; Analisis
+            </button>
+            <button
+              type="button"
+              onClick={() => jumpToPreviewTab("copilot")}
+              className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors flex items-center gap-1.5 cursor-pointer"
+            >
+              <Bot className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+              Tanya AI
+            </button>
+            <button
+              type="button"
+              onClick={() => jumpToPreviewTab("keuangan")}
+              className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+            >
               Laporan Keuangan
-            </a>
+            </button>
             <a href="#faq" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
               Tanya Jawab
             </a>
           </nav>
 
           {/* Right Actions */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               onClick={toggleDark}
               className="p-2 rounded-lg text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] transition-colors cursor-pointer"
               title={dark ? "Mode Terang" : "Mode Gelap"}
+              aria-label={dark ? "Aktifkan Mode Terang" : "Aktifkan Mode Gelap"}
             >
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -97,30 +118,96 @@ export default function LandingPage() {
             {isAuthenticated ? (
               <Link
                 href="/dashboard"
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-xs sm:text-sm shadow-md shadow-blue-500/20 transition-all flex items-center gap-1.5"
+                className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-xs sm:text-sm shadow-md shadow-blue-500/20 transition-all flex items-center gap-1.5 whitespace-nowrap"
               >
-                <span>Buka Dashboard</span>
-                <ArrowRight className="w-4 h-4" />
+                <span className="sm:hidden">Dashboard</span>
+                <span className="hidden sm:inline">Buka Dashboard</span>
+                <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </Link>
             ) : (
               <>
                 <Link
                   href="/login"
-                  className="px-3.5 py-1.5 rounded-lg border border-[hsl(var(--border))] hover:bg-[hsl(var(--muted))] text-xs sm:text-sm font-semibold transition-colors"
+                  className="px-3.5 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
                 >
                   Masuk
                 </Link>
                 <Link
                   href="/daftar"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-xs sm:text-sm shadow-md shadow-blue-500/20 hover:shadow-lg transition-all"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-xs sm:text-sm shadow-md shadow-blue-500/20 hover:shadow-lg transition-all whitespace-nowrap"
                 >
                   <span>Daftar Usaha</span>
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
               </>
             )}
+
+            {/* Mobile menu toggle */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="lg:hidden p-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] transition-colors cursor-pointer"
+              aria-label={mobileMenuOpen ? "Tutup menu" : "Buka menu"}
+              aria-expanded={mobileMenuOpen}
+            >
+              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            </button>
           </div>
         </div>
+
+        {/* Mobile Drawer Menu */}
+        {mobileMenuOpen && (
+          <div className="lg:hidden border-t border-[hsl(var(--border))] bg-[hsl(var(--card))] px-4 py-4 space-y-2 animate-fade-in">
+            <a
+              href="#fitur"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block px-3 py-2 rounded-lg text-sm font-medium text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))]"
+            >
+              Fitur Utama
+            </a>
+            <button
+              type="button"
+              onClick={() => jumpToPreviewTab("analitik")}
+              className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] flex items-center gap-2"
+            >
+              <PieChart className="w-4 h-4 text-blue-500" />
+              Misi &amp; Analisis
+            </button>
+            <button
+              type="button"
+              onClick={() => jumpToPreviewTab("copilot")}
+              className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] flex items-center gap-2"
+            >
+              <Bot className="w-4 h-4 text-purple-500" />
+              Tanya AI
+            </button>
+            <button
+              type="button"
+              onClick={() => jumpToPreviewTab("keuangan")}
+              className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))]"
+            >
+              Laporan Keuangan
+            </button>
+            <a
+              href="#faq"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block px-3 py-2 rounded-lg text-sm font-medium text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))]"
+            >
+              Tanya Jawab
+            </a>
+            {!isAuthenticated && (
+              <div className="pt-2 border-t border-[hsl(var(--border))] flex gap-2">
+                <Link
+                  href="/daftar"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold text-sm text-center"
+                >
+                  Daftar Usaha
+                </Link>
+              </div>
+            )}
+          </div>
+        )}
       </header>
 
       {/* 2. HERO SECTION */}
@@ -129,38 +216,27 @@ export default function LandingPage() {
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-96 bg-gradient-to-b from-blue-500/15 via-purple-500/10 to-transparent blur-3xl pointer-events-none -z-10" />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center flex flex-col items-center">
-          {/* Factual non-integration notice */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 p-3.5 sm:px-4 sm:py-2.5 rounded-xl border border-blue-200/90 dark:border-blue-900/60 border-l-[5px] border-l-blue-600 dark:border-l-blue-500 bg-gradient-to-r from-blue-50/80 via-blue-50/40 to-transparent dark:from-blue-950/40 dark:via-blue-950/20 dark:to-transparent shadow-xs mb-6 max-w-3xl text-left w-full">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-bold tracking-wider uppercase bg-blue-100/90 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 shrink-0">
-              <Info className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>PENCATATAN INTERNAL</span>
-            </div>
-            <p className="text-xs text-[hsl(var(--foreground))] leading-relaxed font-normal">
-              Usaha.in menggunakan sistem <strong>pencatatan penjualan, kasir manual, dan import CSV internal</strong> yang praktis — <strong>tanpa memerlukan integrasi API rumit</strong>.
-            </p>
-          </div>
-
-          {/* Badge */}
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 shadow-xs mb-6">
-            <Sparkles className="w-3.5 h-3.5 text-blue-500" />
-            <span>Sistem Operasional, Keuangan, & Analitik Terpadu untuk UMKM</span>
+          {/* Single concise operational notice */}
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-medium bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 shadow-xs mb-6">
+            <Sparkles className="w-3.5 h-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+            <span>Pendamping manajemen toko & keuangan UMKM — lebih rapi, terarah, dan dibantu AI</span>
           </div>
 
           {/* Main Headline */}
-          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight max-w-4xl mx-auto leading-tight sm:leading-tight">
-            Pencatatan Penjualan & Analisis Laba{" "}
-            <span className="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent">
-              Tanpa Ribet Integrasi API
+          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight max-w-4xl mx-auto leading-tight sm:leading-tight text-[hsl(var(--foreground))]">
+            Kelola Toko Lebih Rapi &amp; Terarah{" "}
+            <span className="text-blue-600 dark:text-blue-400">
+              untuk Pertumbuhan UMKM
             </span>
           </h1>
 
           {/* Subtitle */}
           <p className="mt-6 text-base sm:text-lg text-[hsl(var(--muted-fg))] max-w-2xl mx-auto leading-relaxed">
-            Kelola penjualan Shopee, Tokopedia, WhatsApp, dan Offline dalam satu aplikasi. Otomatis hitung HPP Moving Average, pantau stok, deteksi anomali, serta estimasi <strong>Uang Aman Ditarik</strong> bersama AI Copilot.
+            Atur penjualan, stok &amp; produk, pengeluaran, hingga laporan keuangan dalam satu aplikasi. Ikuti panduan <strong className="text-[hsl(var(--foreground))]">Misi Strategi Usaha</strong>, pantau <strong className="text-[hsl(var(--foreground))]">Batas Aman Tarik Laba</strong>, dan diskusi bisnis kapan saja lewat <strong className="text-[hsl(var(--foreground))]">Tanya AI</strong>.
           </p>
 
           {/* Action Buttons */}
-          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5">
+          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5 w-full sm:w-auto">
             <Link
               href="/daftar"
               className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-sm shadow-xl shadow-blue-500/25 hover:shadow-blue-500/40 hover:-translate-y-0.5 transition-all flex items-center justify-center gap-2"
@@ -170,7 +246,7 @@ export default function LandingPage() {
             </Link>
             <Link
               href="/login"
-              className="w-full sm:w-auto px-6 py-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] hover:bg-[hsl(var(--muted))] font-semibold text-sm transition-all flex items-center justify-center gap-2"
+              className="w-full sm:w-auto px-6 py-3.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] font-semibold text-sm transition-all flex items-center justify-center gap-2"
             >
               <span>Masuk ke Akun</span>
             </Link>
@@ -180,20 +256,20 @@ export default function LandingPage() {
           <div className="mt-10 flex flex-wrap items-center justify-center gap-6 text-xs text-[hsl(var(--muted-fg))]">
             <span className="flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-              Mendukung Retail (Reseller) & Produksi Sendiri
+              Misi Strategi Usaha Bertahap
             </span>
             <span className="flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-              Input Manual + Import CSV Praktis
+              Pantau Kas &amp; Batas Aman Tarik Laba
             </span>
             <span className="flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-              Dekomposisi Laba PVM & Skor Kesehatan
+              Tanya AI Teman Diskusi Bisnis
             </span>
           </div>
 
           {/* 3. INTERACTIVE FEATURE TAB PREVIEW */}
-          <div className="mt-14 max-w-5xl mx-auto rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-xl overflow-hidden text-left w-full">
+          <div id="preview" className="mt-14 max-w-5xl mx-auto rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-xl overflow-hidden text-left w-full scroll-mt-24">
             {/* Window header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between px-4 py-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--muted))]/50 gap-3">
               <div className="flex items-center gap-2">
@@ -215,7 +291,7 @@ export default function LandingPage() {
                       : "text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))]"
                   }`}
                 >
-                  Pencatatan Penjualan
+                  Manajemen Toko
                 </button>
                 <button
                   onClick={() => setActiveTab("analitik")}
@@ -225,7 +301,7 @@ export default function LandingPage() {
                       : "text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))]"
                   }`}
                 >
-                  Analitik PVM
+                  Misi &amp; Analisis
                 </button>
                 <button
                   onClick={() => setActiveTab("copilot")}
@@ -235,7 +311,7 @@ export default function LandingPage() {
                       : "text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))]"
                   }`}
                 >
-                  <Bot className="w-3.5 h-3.5" /> AI Copilot
+                  <Bot className="w-3.5 h-3.5" /> Tanya AI
                 </button>
                 <button
                   onClick={() => setActiveTab("keuangan")}
@@ -245,105 +321,105 @@ export default function LandingPage() {
                       : "text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))]"
                   }`}
                 >
-                  Uang Aman & L/R
+                  Laporan Keuangan
                 </button>
               </div>
             </div>
 
             {/* Tab Body */}
             <div className="p-6 sm:p-8">
-              {/* TAB 1: PENCATATAN PENJUALAN */}
+              {/* TAB 1: MANAJEMEN OPERASIONAL TOKO */}
               {activeTab === "pencatatan" && (
                 <div className="space-y-6 animate-fade-in">
                   <div>
                     <h3 className="font-bold text-base sm:text-lg text-[hsl(var(--foreground))]">
-                      Pencatatan Penjualan Terpusat
+                      Manajemen Operasional Toko yang Terarah
                     </h3>
                     <p className="text-xs text-[hsl(var(--muted-fg))] mt-0.5">
-                      Catat transaksi dari berbagai platform tanpa memerlukan koneksi API yang rumit dan rentan error.
+                      Kelola aktivitas harian toko dari satu tempat yang saling terhubung agar pencatatan rapi dan pemilik selalu tahu kondisi usahanya.
                     </p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    <div className="p-4 rounded-xl border border-orange-200 dark:border-orange-900/50 bg-orange-50/40 dark:bg-orange-950/20">
+                    <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/40 dark:bg-blue-950/20">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-bold text-orange-700 dark:text-orange-400">Shopee</span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-orange-100 dark:bg-orange-900/50 text-orange-800 dark:text-orange-300 font-semibold">
-                          Fee 7.5%
+                        <span className="text-xs font-bold text-blue-700 dark:text-blue-400">Penjualan &amp; Margin</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/50 text-blue-800 dark:text-blue-300 font-semibold">
+                          Terjaga
                         </span>
                       </div>
-                      <p className="text-[11px] text-[hsl(var(--muted-fg))]">Input manual nota pesanan atau import ringkasan CSV penjualan bulanan.</p>
+                      <p className="text-[11px] text-[hsl(var(--muted-fg))]">Catat transaksi ambil di toko atau kirim dengan pengurangan stok otomatis dan batas aman diskon serta ongkir.</p>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-xs font-bold text-indigo-700 dark:text-indigo-400">Stok &amp; Produk</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-300 font-semibold">
+                          Terhubung
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[hsl(var(--muted-fg))]">Belanja bahan &amp; kemasan langsung masuk stok dan otomatis menghitung modal HPP saat membuat produk siap jual.</p>
                     </div>
 
                     <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/40 dark:bg-emerald-950/20">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">Tokopedia</span>
+                        <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">Pengeluaran &amp; Kas</span>
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 font-semibold">
-                          Fee 3.5%
+                          Terkendali
                         </span>
                       </div>
-                      <p className="text-[11px] text-[hsl(var(--muted-fg))]">Potongan fee dihitung otomatis untuk mengetahui margin bersih per transaksi.</p>
+                      <p className="text-[11px] text-[hsl(var(--muted-fg))]">Pantau kas usaha secara nyata, kendalikan pengeluaran sesuai saldo tersedia, dan pisahkan penarikan pribadi.</p>
                     </div>
 
-                    <div className="p-4 rounded-xl border border-teal-200 dark:border-teal-900/50 bg-teal-50/40 dark:bg-teal-950/20">
+                    <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-bold text-teal-700 dark:text-teal-400">WhatsApp / Chat</span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-300 font-semibold">
-                          Fee Rp0
+                        <span className="text-xs font-bold text-amber-700 dark:text-amber-400">Tagihan &amp; Pengiriman</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 font-semibold">
+                          Terjadwal
                         </span>
                       </div>
-                      <p className="text-[11px] text-[hsl(var(--muted-fg))]">Catat pesanan langsung, pembayaran DP/cicilan, dan kirim pengingat tagihan via WA.</p>
-                    </div>
-
-                    <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/40 dark:bg-blue-950/20">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-bold text-blue-700 dark:text-blue-400">Toko Fisik / Kasir</span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/50 text-blue-800 dark:text-blue-300 font-semibold">
-                          Langsung
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[hsl(var(--muted-fg))]">Pencatatan kasir offline dengan pengurangan stok instan pada buku besar gudang.</p>
+                      <p className="text-[11px] text-[hsl(var(--muted-fg))]">Lacak pelunasan piutang, utang jatuh tempo, serta status pengemasan sampai pesanan selesai diterima pembeli.</p>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* TAB 2: ANALITIK PVM */}
+              {/* TAB 2: MISI & ANALISIS */}
               {activeTab === "analitik" && (
                 <div className="space-y-4 animate-fade-in" id="analitik">
                   <div>
                     <h3 className="font-bold text-base sm:text-lg text-[hsl(var(--foreground))]">
-                      Dekomposisi Laba PVM & Audit Kesehatan Usaha
+                      Misi Strategi Bertahap &amp; Skor Kesehatan Usaha
                     </h3>
                     <p className="text-xs text-[hsl(var(--muted-fg))] mt-0.5">
-                      Ketahui secara presisi faktor pemicu naik-turunnya laba bersih bisnis Anda.
+                      Bukan sekadar laporan angka — selalu ada panduan langkah prioritas agar pemilik toko tahu harus fokus ke mana.
                     </p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                     <div className="p-4 rounded-xl bg-[hsl(var(--muted))] border border-[hsl(var(--border))]">
-                      <div className="text-xs font-bold text-blue-600 dark:text-blue-400">Dekomposisi PVM</div>
+                      <div className="text-xs font-bold text-indigo-600 dark:text-indigo-400">Misi Strategi Usaha</div>
                       <p className="text-[11px] text-[hsl(var(--muted-fg))] mt-1">
-                        Memecah perubahan laba menjadi 5 faktor: Efek Volume, Efek Harga, Efek Bauran Produk (Mix), Efek HPP, dan Beban Biaya.
+                        Panduan bertahap dari fondasi toko sampai usaha stabil, lengkap dengan misi prioritas harian sesuai kondisi tokomu.
                       </p>
                     </div>
                     <div className="p-4 rounded-xl bg-[hsl(var(--muted))] border border-[hsl(var(--border))]">
                       <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Skor Kesehatan Usaha</div>
                       <p className="text-[11px] text-[hsl(var(--muted-fg))] mt-1">
-                        Gauge 0-100 dari 4 pilar objektif: Net Margin (30%), Perputaran Stok DIO (20%), Kelancaran Piutang (20%), dan Kas Runway (30%).
+                        Penilaian 0–100 dari 4 pilar penting: Margin Bersih, Perputaran Stok, Kelancaran Piutang, dan Ketahanan Kas.
                       </p>
                     </div>
                     <div className="p-4 rounded-xl bg-[hsl(var(--muted))] border border-[hsl(var(--border))]">
-                      <div className="text-xs font-bold text-purple-600 dark:text-purple-400">Deteksi Anomali & Aksi</div>
+                      <div className="text-xs font-bold text-blue-600 dark:text-blue-400">Saran &amp; Analisis Laba</div>
                       <p className="text-[11px] text-[hsl(var(--muted-fg))] mt-1">
-                        Peringatan otomatis margin negatif, anggaran jebol, potensi deadstock, dan daftar tindakan mingguan terprioritas.
+                        Membantu memahami pemicu naik-turunnya laba, peringatan stok/anggaran, serta rekomendasi perbaikan prioritas.
                       </p>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* TAB 3: AI COPILOT */}
+              {/* TAB 3: TANYA AI */}
               {activeTab === "copilot" && (
                 <div className="space-y-4 animate-fade-in" id="copilot">
                   <div className="p-4 rounded-xl bg-purple-50/50 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-900/40 flex items-start gap-3.5">
@@ -351,46 +427,46 @@ export default function LandingPage() {
                       <Bot className="w-5 h-5" />
                     </div>
                     <div className="text-xs text-[hsl(var(--foreground))] leading-relaxed">
-                      <p className="font-bold text-purple-700 dark:text-purple-300 mb-1">AI Business Copilot Usaha.in:</p>
-                      &ldquo;Berdasarkan saldo kas saat ini (Rp 18.450.000), estimasi biaya operasional 30 hari ke depan (Rp 2.500.000), dan cadangan darurat omzet 10% (Rp 1.480.000), maka <strong>Uang Aman yang dapat ditarik untuk Prive adalah Rp 14.470.000</strong>.&rdquo;
+                      <p className="font-bold text-purple-700 dark:text-purple-300 mb-1">Tanya AI Usaha.in:</p>
+                      &ldquo;Untuk kondisi tokomu saat ini, fokus dulu putar stok produk terlaris jadi kas sebelum belanja bahan baru. Kamu juga bisa coba paket bundling hemat yang tetap aman di bawah margin produkmu — mau saya bantu buatkan contoh kalimat promonya?&rdquo;
                     </div>
                   </div>
 
                   <div className="flex flex-wrap gap-2 text-xs">
-                    <span className="text-[hsl(var(--muted-fg))] self-center font-medium">Contoh Pertanyaan:</span>
+                    <span className="text-[hsl(var(--muted-fg))] self-center font-medium">Contoh Pertanyaan ke AI:</span>
                     <span className="px-3 py-1.5 rounded-lg bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[hsl(var(--foreground))]">
-                      Berapa uang yang aman saya ambil?
+                      Buatkan strategi bisnis untuk usaha saya sekarang
                     </span>
                     <span className="px-3 py-1.5 rounded-lg bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[hsl(var(--foreground))]">
-                      Kategori biaya mana paling boros?
+                      Habis ini saya harus ngapain dulu?
                     </span>
                     <span className="px-3 py-1.5 rounded-lg bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-[hsl(var(--foreground))]">
-                      Piutang mana yang jatuh tempo?
+                      Berapa Batas Aman Tarik Laba saya?
                     </span>
                   </div>
                 </div>
               )}
 
-              {/* TAB 4: KEUANGAN & LABA RUGI */}
+              {/* TAB 4: LAPORAN KEUANGAN */}
               {activeTab === "keuangan" && (
                 <div className="space-y-4 animate-fade-in" id="keuangan">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                     <div className="p-4 rounded-xl bg-[hsl(var(--card))] border border-[hsl(var(--border))] shadow-xs">
-                      <div className="text-xs font-bold text-blue-600 dark:text-blue-400">1. Laba Rugi 3 Tingkat</div>
+                      <div className="text-xs font-bold text-blue-600 dark:text-blue-400">1. Laporan Laba Rugi</div>
                       <p className="text-[11px] text-[hsl(var(--muted-fg))] mt-1">
-                        Kaskade lengkap: Pendapatan Bruto → Laba Kotor (setelah HPP) → Laba Operasional → Laba Bersih Final usaha.
+                        Ringkasan otomatis dari omzet bersih, modal pokok barang (HPP), biaya operasional, hingga laba bersih usaha.
                       </p>
                     </div>
                     <div className="p-4 rounded-xl bg-[hsl(var(--card))] border border-[hsl(var(--border))] shadow-xs">
-                      <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">2. Neraca Seimbang</div>
+                      <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">2. Posisi Keuangan (Neraca)</div>
                       <p className="text-[11px] text-[hsl(var(--muted-fg))] mt-1">
-                        Pemisahan tegas: Total Aset = Total Liabilitas (Utang Belum Lunas) + Total Ekuitas Pemilik.
+                        Pantau nilai aset kas &amp; stok, utang usaha yang belum lunas, dan modal pemilik secara rapi dan seimbang.
                       </p>
                     </div>
                     <div className="p-4 rounded-xl bg-[hsl(var(--card))] border border-[hsl(var(--border))] shadow-xs">
-                      <div className="text-xs font-bold text-purple-600 dark:text-purple-400">3. Arus Kas Riil & Prive</div>
+                      <div className="text-xs font-bold text-purple-600 dark:text-purple-400">3. Arus Kas &amp; Batas Aman Tarik Laba</div>
                       <p className="text-[11px] text-[hsl(var(--muted-fg))] mt-1">
-                        Kas masuk (hanya invoice lunas), kas keluar beban lunas, dan pemisahan penarikan dana prive pribadi.
+                        Uang masuk dari penjualan lunas maupun cicilan, uang keluar nyata, serta batas aman pengambilan laba pribadi.
                       </p>
                     </div>
                   </div>
@@ -409,10 +485,10 @@ export default function LandingPage() {
               Fitur Lengkap Terpadu
             </h2>
             <h3 className="text-2xl sm:text-4xl font-extrabold tracking-tight">
-              Semua Modul Penting UMKM dalam Satu Aplikasi
+              Semua Modul Manajemen Toko dalam Satu Aplikasi
             </h3>
             <p className="mt-3 text-sm text-[hsl(var(--muted-fg))]">
-              Didesain khusus untuk alur bisnis nyata: tanpa asumsi rumit, mudah digunakan oleh pemilik maupun karyawan.
+              Dirancang agar pemilik dan tim UMKM punya alur kerja yang jelas, rapi, dan selalu terarah setiap hari.
             </p>
           </div>
 
@@ -422,9 +498,9 @@ export default function LandingPage() {
               <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center">
                 <ShoppingCart className="w-5 h-5" />
               </div>
-              <h4 className="text-base font-bold">Penjualan & Import CSV</h4>
+              <h4 className="text-base font-bold">Penjualan &amp; Proteksi Margin</h4>
               <p className="text-xs text-[hsl(var(--muted-fg))] leading-relaxed">
-                Input penjualan manual multi-item, import file CSV pesanan, pelunasan bertahap, dan pembatalan (void) pesanan dengan pengembalian stok otomatis.
+                Catat penjualan harian dengan cepat—baik ambil di toko maupun dikirim—dilengkapi batas aman diskon &amp; ongkir agar penjualan tidak merugi.
               </p>
             </div>
 
@@ -433,9 +509,9 @@ export default function LandingPage() {
               <div className="w-10 h-10 rounded-xl bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 flex items-center justify-center">
                 <Warehouse className="w-5 h-5" />
               </div>
-              <h4 className="text-base font-bold">Stok & Moving Average HPP</h4>
+              <h4 className="text-base font-bold">Stok, Kemasan &amp; Katalog Produk</h4>
               <p className="text-xs text-[hsl(var(--muted-fg))] leading-relaxed">
-                Perhitungan modal HPP bergerak secara otomatis setiap pembelian barang masuk, pelacakan stok menipis, dan penyesuaian opname dengan catatan wajib.
+                Belanja bahan &amp; kemasan otomatis tercatat ke stok, lalu mudah diracik jadi produk siap jual lengkap dengan hitungan modal HPP dan batas stok aman.
               </p>
             </div>
 
@@ -444,42 +520,42 @@ export default function LandingPage() {
               <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                 <DollarSign className="w-5 h-5" />
               </div>
-              <h4 className="text-base font-bold">Pengeluaran & Batas Anggaran</h4>
+              <h4 className="text-base font-bold">Kas Usaha &amp; Batas Aman Tarik Laba</h4>
               <p className="text-xs text-[hsl(var(--muted-fg))] leading-relaxed">
-                Pencatatan beban operasional, pembelian bahan terkait stok, tempo utang jatuh tempo, tab penarikan prive, dan peringatan budget bulanan melebihi batas.
+                Kontrol pengeluaran sesuai kas tersedia, pantau biaya tetap bulanan, dan lihat berapa laba yang benar-benar aman diambil untuk pribadi.
               </p>
             </div>
 
             {/* Feature 4 */}
             <div className="p-6 rounded-2xl border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] shadow-sm space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-cyan-50 dark:bg-cyan-950 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
-                <Truck className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                <CreditCard className="w-5 h-5" />
               </div>
-              <h4 className="text-base font-bold">Pengiriman & Logistik</h4>
+              <h4 className="text-base font-bold">Tagihan, Utang &amp; Pengiriman</h4>
               <p className="text-xs text-[hsl(var(--muted-fg))] leading-relaxed">
-                Pelacakan alur pengiriman pesanan, mulai dari status baru, dikemas, dikirim melalui ekspedisi kurir, hingga selesai diterima pembeli.
+                Pantau pelunasan piutang pelanggan, jadwal utang jatuh tempo, serta status paket dalam proses hingga riwayat pengiriman selesai.
               </p>
             </div>
 
             {/* Feature 5 */}
             <div className="p-6 rounded-2xl border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] shadow-sm space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-                <CreditCard className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                <Flag className="w-5 h-5" />
               </div>
-              <h4 className="text-base font-bold">Pembayaran & Manajemen Piutang</h4>
+              <h4 className="text-base font-bold">Misi Strategi Usaha</h4>
               <p className="text-xs text-[hsl(var(--muted-fg))] leading-relaxed">
-                Pencatatan cicilan/pembayaran parsial, status Lunas/Sebagian/Belum, tanggal jatuh tempo faktur, dan tombol tagih cepat langsung ke WhatsApp pembeli.
+                Panduan langkah demi langkah dari merapikan fondasi toko sampai usaha stabil, ditambah daftar prioritas harian yang selalu menyesuaikan kondisi tokomu.
               </p>
             </div>
 
             {/* Feature 6 */}
             <div className="p-6 rounded-2xl border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] shadow-sm space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                <Shield className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-xl bg-violet-50 dark:bg-violet-950 text-violet-600 dark:text-violet-400 flex items-center justify-center">
+                <Bot className="w-5 h-5" />
               </div>
-              <h4 className="text-base font-bold">Role-Based Access Control (RBAC)</h4>
+              <h4 className="text-base font-bold">Tanya AI &amp; Hak Akses Tim</h4>
               <p className="text-xs text-[hsl(var(--muted-fg))] leading-relaxed">
-                Pemilik usaha memegang hak penuh, sedangkan akun karyawan hanya dapat melihat atau mengelola modul sesuai mandat tugas harian dengan audit log lengkap.
+                Diskusikan strategi jualan, ide promo, dan kondisi keuangan langsung dengan asisten AI, sementara akses tim &amp; karyawan tetap aman terkendali.
               </p>
             </div>
           </div>
@@ -500,20 +576,20 @@ export default function LandingPage() {
         <div className="space-y-3">
           {[
             {
-              q: "Apakah Usaha.in memerlukan koneksi API langsung ke Shopee/Tokopedia?",
-              a: "Tidak. Usaha.in dirancang sebagai sistem pencatatan operasional internal mandiri. Anda dapat menginput transaksi secara manual, mengunggah rekap CSV penjualan dari marketplace, atau memanfaatkan modul simulasi pesanan."
+              q: "Bagaimana Usaha.in membantu mengarahkan pengelolaan toko UMKM?",
+              a: "Usaha.in menyatukan pencatatan penjualan, stok & produk, pengeluaran, hingga laporan keuangan dalam satu alur yang rapi. Di Beranda selalu ada Misi Strategi bertahap dan skor kesehatan usaha agar pemilik toko tahu langkah prioritas apa yang perlu dikerjakan."
             },
             {
-              q: "Apa itu fitur 'Uang Aman Ditarik'?",
-              a: "Fitur ini menghitung saldo kas yang aman ditarik untuk keperluan pribadi (prive) pemilik usaha tanpa mengganggu kelancaran gaji karyawan, sewa, utang jatuh tempo 30 hari ke depan, serta cadangan darurat 10% omzet."
+              q: "Apa yang bisa saya tanyakan ke fitur Tanya AI?",
+              a: "Kamu bisa berdiskusi santai layaknya teman bisnis—mulai dari minta strategi jualan, menanyakan langkah berikutnya, cek Batas Aman Tarik Laba, evaluasi margin & stok, sampai minta ide promo berdasarkan kondisi nyata tokomu."
             },
             {
-              q: "Tipe usaha apa saja yang didukung oleh Usaha.in?",
-              a: "Usaha.in mendukung 2 model bisnis utama: Retail & Reseller (produk jadi beli-jual siap edar) serta Produksi Sendiri / Olahan (dengan BOM bahan baku, racikan resep, dan HPP otomatis)."
+              q: "Apa itu fitur 'Batas Aman Tarik Laba'?",
+              a: "Fitur ini menghitung berapa dana dari kas usaha yang aman diambil untuk keperluan pribadi pemilik tanpa mengganggu modal awal, biaya tetap bulanan, utang 30 hari ke depan, serta cadangan darurat 10% omzet."
             },
             {
-              q: "Bagaimana cara kerja AI Business Copilot?",
-              a: "AI Copilot menganalisis data riil penjualan, pengeluaran, perputaran stok, dan piutang Anda untuk menjawab pertanyaan strategis seperti penyebab penurunan laba, produk margin tertinggi, dan barang kritis yang harus segera di-restock."
+              q: "Apakah Usaha.in cocok untuk pemula dan berbagai jenis UMKM?",
+              a: "Ya. Usaha.in dirancang dengan bahasa yang sederhana dan alur yang terarah sehingga mudah digunakan oleh pemilik maupun tim di berbagai bidang usaha—mulai dari kuliner, fashion, retail, hingga jasa—tanpa perlu latar belakang akuntansi."
             }
           ].map((item, idx) => {
             const isOpen = faqOpen === idx;
@@ -549,10 +625,10 @@ export default function LandingPage() {
         <div className="relative rounded-3xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white p-8 sm:p-14 overflow-hidden shadow-2xl text-center">
           <div className="relative z-10 max-w-2xl mx-auto space-y-6">
             <h3 className="text-2xl sm:text-4xl font-black tracking-tight leading-tight">
-              Bawa Manajemen UMKM Anda ke Level Berikutnya
+              Kelola Toko Lebih Terarah, Mulai Hari Ini
             </h3>
             <p className="text-sm sm:text-base text-white/80 leading-relaxed">
-              Satu aplikasi untuk kendali operasional harian tim dan analisis finansial strategis pemilik usaha.
+              Rapikan operasional harian toko, ikuti misi strategi bertahap, dan diskusikan langkah bisnismu kapan saja bersama Tanya AI.
             </p>
             <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
               <Link
@@ -579,10 +655,10 @@ export default function LandingPage() {
           <div className="flex items-center gap-2.5">
             <LogoIcon className="w-7 h-7" />
             <span className="font-bold text-sm text-[hsl(var(--foreground))]">Usaha.in</span>
-            <span>— Sistem Operasional & Analitik Finansial UMKM</span>
+            <span>— Sistem Manajemen Toko &amp; Pendamping AI UMKM</span>
           </div>
           <div>
-            Capstone Project Kelompok 47 &copy; 2026 Usaha.in. Semua hak dilindungi undang-undang.
+            &copy; 2026 Usaha.in — Manajemen Operasional &amp; Keuangan UMKM Terpadu.
           </div>
         </div>
       </footer>

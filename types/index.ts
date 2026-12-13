@@ -8,6 +8,12 @@ export type BusinessChannel = "marketplace" | "chat" | "offline";
 
 export type BusinessType = "dagang" | "produksi";
 
+export interface FixedCostItem {
+  id: string;
+  name: string;
+  amount: number;
+}
+
 export interface BusinessSettings {
   businessType: BusinessType;
   useStock: boolean;
@@ -20,6 +26,7 @@ export interface BusinessSettings {
   initialReceivable?: number;
   initialPayable?: number;
   initialLocked?: boolean;
+  fixedCosts?: FixedCostItem[];
 }
 
 export interface Tenant {
@@ -210,6 +217,7 @@ export type ExpenseCategoryGroup =
 
 export interface ExpenseCategory {
   id: string;
+  tenantId?: string; // undefined = kategori bawaan sistem, terisi = kategori kustom per UMKM
   name: string;
   group: ExpenseCategoryGroup;
   active: boolean;
@@ -302,11 +310,25 @@ export interface ChannelFinance {
 
 // --- COPILOT ---
 
+export interface CopilotPlaybookRef {
+  id: string;
+  title: string;
+}
+
 export interface CopilotMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   timestamp: string;
+  playbooks?: CopilotPlaybookRef[];
+}
+
+export interface CopilotSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: CopilotMessage[];
 }
 
 // --- STORE STATE ---

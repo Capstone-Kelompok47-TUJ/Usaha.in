@@ -23,6 +23,8 @@ export default function AnalitikPage() {
   const rawOrders = useStore((s) => s.orders);
   const rawProducts = useStore((s) => s.products);
   const rawExpenses = useStore((s) => s.expenses);
+  const getActiveTenant = useStore((s) => s.getActiveTenant);
+  const activeTenant = getActiveTenant();
   const activeTenantId = useStore((s) => s.activeTenantId);
 
   const orders = useMemo(
@@ -250,7 +252,8 @@ export default function AnalitikPage() {
   // I2: Health Score Breakdown
   // ==========================================
   const healthData = useMemo(() => {
-    const res = calcHealthScore(orders, expenses, products, expenseCategories);
+    const initialCash = activeTenant?.businessSettings?.initialCash ?? 0;
+    const res = calcHealthScore(orders, expenses, products, expenseCategories, Date.now(), initialCash);
     return {
       ...res,
       totalScore: res.total,
@@ -258,7 +261,7 @@ export default function AnalitikPage() {
       net30: res.netProfit30,
       rev30: res.netRevenue30,
     };
-  }, [orders, products, expenses, expenseCategories]);
+  }, [orders, products, expenses, expenseCategories, activeTenant]);
 
   // ==========================================
   // I3: Anomaly Detection
@@ -435,8 +438,8 @@ export default function AnalitikPage() {
       });
     }
 
-    // 4. Cadangan Kas Runway
-    if (healthData.totalScore < 75) {
+    // 4. Cadangan Kas Runway (hanya relevan jika sudah ada data transaksi)
+    if (healthData.hasData && healthData.totalScore < 75) {
       actions.push({
         id: "act-cash-buffer",
         priority: 4,
@@ -461,6 +464,7 @@ export default function AnalitikPage() {
     <DashboardLayout
       title="Saran dan Analisis"
       subtitle="Diagnosis penyebab perubahan laba, audit skor kesehatan, deteksi anomali operasional, dan rekomendasi aksi"
+      ownerOnly
     >
       <div className="space-y-6 max-w-7xl pb-16">
         {/* Page Intro with Help Tips */}
@@ -594,9 +598,11 @@ export default function AnalitikPage() {
             {/* Effects Cards Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {pvmData.effects.map((eff, idx) => {
-                const isPositive = eff.value >= 0;
+                const rawVal = Object.is(eff.value, -0) || Math.abs(eff.value) < 0.005 ? 0 : eff.value;
+                const isNeutral = rawVal === 0;
+                const isPositive = rawVal > 0;
                 const totalAbs = pvmData.effects.reduce((s, e) => s + Math.abs(e.value), 0);
-                const pct = totalAbs > 0 ? Math.round((Math.abs(eff.value) / totalAbs) * 100) : 0;
+                const pct = totalAbs > 0 ? Math.round((Math.abs(rawVal) / totalAbs) * 100) : 0;
 
                 return (
                   <div
@@ -604,24 +610,30 @@ export default function AnalitikPage() {
                     className="p-5 rounded-xl bg-[hsl(var(--card))] border border-[hsl(var(--card-border))] shadow-sm flex flex-col justify-between"
                   >
                     <div>
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-[hsl(var(--muted-fg))]">{eff.name}</span>
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            isPositive
-                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-                              : "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-300"
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${
+                            isNeutral
+                              ? "bg-[hsl(var(--muted))] text-[hsl(var(--muted-fg))]"
+                              : isPositive
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                : "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-300"
                           }`}
                         >
                           {pct}% Bobot
                         </span>
                       </div>
                       <div
-                        className={`text-xl font-bold mt-2 ${
-                          isPositive ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"
+                        className={`text-xl font-bold mt-2 tabular-nums ${
+                          isNeutral
+                            ? "text-[hsl(var(--foreground))]"
+                            : isPositive
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-red-600 dark:text-red-400"
                         }`}
                       >
-                        {isPositive ? "+" : ""}{formatRp(eff.value)}
+                        {isPositive ? "+" : ""}{formatRp(rawVal)}
                       </div>
                       <p className="text-xs text-[hsl(var(--muted-fg))] mt-1 leading-relaxed">{eff.desc}</p>
                     </div>
@@ -630,10 +642,14 @@ export default function AnalitikPage() {
                       <span className="text-[hsl(var(--muted-fg))]">Kontribusi</span>
                       <span
                         className={`font-semibold ${
-                          isPositive ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"
+                          isNeutral
+                            ? "text-[hsl(var(--muted-fg))]"
+                            : isPositive
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-red-600 dark:text-red-400"
                         }`}
                       >
-                        {isPositive ? "Meningkatkan Laba" : "Menurunkan Laba"}
+                        {isNeutral ? "Netral" : isPositive ? "Meningkatkan Laba" : "Menurunkan Laba"}
                       </span>
                     </div>
                   </div>

@@ -154,10 +154,10 @@ export function findCopilotResponse(input: string, ctx: CopilotContext): string 
 }
 
 export const QUICK_QUESTIONS = [
-  "Bagaimana skor kesehatan usaha saya?",
-  "Berapa uang yang aman saya ambil (prive)?",
-  "Kategori biaya mana paling boros?",
-  "Piutang mana yang jatuh tempo?",
-  "Produk mana yang marginnya paling untung?",
-  "Produk apa yang hampir habis stok?",
+  "Buatkan strategi bisnis untuk usaha saya sekarang",
+  "Habis ini saya harus ngapain dulu?",
+  "Berapa Batas Aman Tarik Laba saya sekarang?",
+  "Bikinin ide promo & kata-kata jualan aman margin",
+  "Stok bahan/produk mana yang perlu diperhatikan?",
+  "Rekap kondisi usaha saya bulan ini",
 ];

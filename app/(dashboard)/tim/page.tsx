@@ -163,9 +163,14 @@ function EmployeeFormModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-[hsl(var(--card))] rounded-xl border border-[hsl(var(--border))] shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto animate-fade-in">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="relative bg-[hsl(var(--card))] rounded-xl border border-[hsl(var(--border))] shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto animate-fade-in"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="sticky top-0 flex items-center justify-between px-6 pt-5 pb-3 bg-[hsl(var(--card))] border-b border-[hsl(var(--border))]">
           <div>
             <h2 className="font-bold text-base">{editUser ? `Ubah Penugasan: ${editUser.name}` : "Tambah Karyawan"}</h2>

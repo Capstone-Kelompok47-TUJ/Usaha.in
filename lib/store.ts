@@ -11,7 +11,7 @@ import type {
   BusinessType, BusinessSettings,
   Expense, ExpenseCategory,
   SalePayment, ProductType,
-  RawMaterial, RecipeItem,
+  RawMaterial, RecipeItem, FixedCostItem, CopilotMessage, CopilotSession,
 } from "@/types";
 import {
   INITIAL_TENANTS, INITIAL_USERS, INITIAL_PRODUCTS, INITIAL_STOCK_MOVEMENTS,
@@ -20,7 +20,8 @@ import {
   INITIAL_EXPENSE_CATEGORIES, INITIAL_EXPENSES,
 } from "@/lib/mock-data";
 import { FULL_ACCESS, NO_ACCESS } from "@/lib/permissions";
-import { formatRp } from "@/lib/finance";
+import { formatRp, calcCashPosition } from "@/lib/finance";
+import { convertUnit } from "@/lib/units";
 
 
 // ============================================================
@@ -47,12 +48,26 @@ interface AppStore {
 
   // Pengeluaran
   expenses: Expense[];
-  expenseCategories: ExpenseCategory[];
-  budgets: Record<string, number>; // categoryId -> batas nominal
+  expenseCategories: ExpenseCategory[]; // active tenant view (bawaan + kustom tenant aktif)
+  customExpenseCategories: ExpenseCategory[]; // semua kategori kustom tersimpan per tenantId
+  disabledCategoryIdsByTenant: Record<string, string[]>; // tenantId -> daftar categoryId nonaktif
+  budgets: Record<string, number>; // active tenant view: categoryId -> batas nominal
+  budgetsByTenant: Record<string, Record<string, number>>; // tenantId -> categoryId -> batas nominal
 
   // Rekomendasi Tindakan Analitik
-  analitikActions: Record<string, "done" | "dismissed">;
+  analitikActions: Record<string, "done" | "dismissed">; // active tenant view
+  analitikActionsByTenant: Record<string, Record<string, "done" | "dismissed">>; // tenantId -> id -> status
   setAnalitikAction: (id: string, status: "done" | "dismissed" | null) => void;
+
+  // AI Business Copilot (Riwayat Sesi Chat & Memori per Toko)
+  copilotChatsByTenant: Record<string, CopilotMessage[]>;
+  copilotSessionsByTenant: Record<string, CopilotSession[]>;
+  copilotMemoryByTenant: Record<string, string>;
+  appendCopilotMessage: (message: CopilotMessage) => void;
+  appendMessageToSession: (sessionId: string, message: CopilotMessage) => void;
+  deleteCopilotSession: (sessionId: string) => void;
+  clearCopilotChat: () => void;
+  setCopilotMemory: (memory: string) => void;
 
   // Auth & Registration
   isAuthenticated: boolean;
@@ -116,6 +131,8 @@ interface AppStore {
     businessType: BusinessType,
     settings?: Partial<BusinessSettings>
   ) => void;
+  addFixedCost: (name: string, amount: number) => void;
+  deleteFixedCost: (id: string) => void;
 
   // --- ORDER (Manual input & void) ---
   addOrder: (order: Omit<Order, "id">) => void;
@@ -124,6 +141,7 @@ interface AppStore {
   // --- PRODUCT & STOCK ---
   addProduct: (product: Omit<Product, "id">) => void;
   updateProduct: (productId: string, updates: Partial<Product>) => void;
+  deleteProduct: (productId: string) => void;
   adjustStock: (productId: string, delta: number, note: string) => void;
   addRawMaterial: (material: Omit<RawMaterial, "id">) => void;
   updateRawMaterial: (materialId: string, updates: Partial<RawMaterial>) => void;
@@ -156,6 +174,88 @@ function genId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function normalizeLegacyStockCategoryId(categoryId: string): string {
+  if (categoryId === "cat-belanja-dagang" || categoryId === "cat-belanja-bahan") {
+    return "cat-belanja-stok";
+  }
+  return categoryId;
+}
+
+function normalizeBudgetsByTenant(
+  raw?: Record<string, Record<string, number>>
+): Record<string, Record<string, number>> {
+  const result: Record<string, Record<string, number>> = {};
+  if (!raw) return result;
+  for (const [tenantId, catMap] of Object.entries(raw)) {
+    const nextMap: Record<string, number> = {};
+    for (const [catId, amount] of Object.entries(catMap ?? {})) {
+      const normalizedId = normalizeLegacyStockCategoryId(catId);
+      if (normalizedId === "cat-belanja-stok" && normalizedId !== catId) {
+        nextMap[normalizedId] = Math.max(nextMap[normalizedId] ?? 0, amount ?? 0);
+      } else {
+        nextMap[normalizedId] = amount;
+      }
+    }
+    result[tenantId] = nextMap;
+  }
+  return result;
+}
+
+function normalizeDisabledCategoriesByTenant(
+  raw?: Record<string, string[]>
+): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  if (!raw) return result;
+  for (const [tenantId, ids] of Object.entries(raw)) {
+    const list = ids ?? [];
+    const hadBothLegacy =
+      list.includes("cat-belanja-dagang") && list.includes("cat-belanja-bahan");
+    const cleaned = list.filter(
+      (id) => id !== "cat-belanja-dagang" && id !== "cat-belanja-bahan"
+    );
+    if (hadBothLegacy && !cleaned.includes("cat-belanja-stok")) {
+      cleaned.push("cat-belanja-stok");
+    }
+    result[tenantId] = cleaned;
+  }
+  return result;
+}
+
+function buildTenantExpenseCategories(
+  customCategories: ExpenseCategory[],
+  disabledByTenant: Record<string, string[]>,
+  tenantId: string
+): ExpenseCategory[] {
+  const disabledSet = new Set(tenantId ? (disabledByTenant[tenantId] ?? []) : []);
+  const tenantCustom = tenantId
+    ? customCategories.filter((c) => c.tenantId === tenantId)
+    : [];
+  return [...INITIAL_EXPENSE_CATEGORIES, ...tenantCustom].map((c) => ({
+    ...c,
+    active: !disabledSet.has(c.id),
+  }));
+}
+
+function buildTenantScopedViews(
+  s: {
+    customExpenseCategories?: ExpenseCategory[];
+    disabledCategoryIdsByTenant?: Record<string, string[]>;
+    budgetsByTenant?: Record<string, Record<string, number>>;
+    analitikActionsByTenant?: Record<string, Record<string, "done" | "dismissed">>;
+  },
+  tenantId: string
+) {
+  const customCats = s.customExpenseCategories ?? [];
+  const disabledMap = s.disabledCategoryIdsByTenant ?? {};
+  const budgetsMap = s.budgetsByTenant ?? {};
+  const analitikMap = s.analitikActionsByTenant ?? {};
+  return {
+    expenseCategories: buildTenantExpenseCategories(customCats, disabledMap, tenantId),
+    budgets: tenantId ? { ...(budgetsMap[tenantId] ?? {}) } : {},
+    analitikActions: tenantId ? { ...(analitikMap[tenantId] ?? {}) } : {},
+  };
+}
+
 
 
 // ============================================================
@@ -179,8 +279,15 @@ const INITIAL_STATE = {
   toasts: [] as Toast[],
   expenses: INITIAL_EXPENSES,
   expenseCategories: INITIAL_EXPENSE_CATEGORIES,
+  customExpenseCategories: [] as ExpenseCategory[],
+  disabledCategoryIdsByTenant: {} as Record<string, string[]>,
   budgets: {} as Record<string, number>,
+  budgetsByTenant: {} as Record<string, Record<string, number>>,
   analitikActions: {} as Record<string, "done" | "dismissed">,
+  analitikActionsByTenant: {} as Record<string, Record<string, "done" | "dismissed">>,
+  copilotChatsByTenant: {} as Record<string, CopilotMessage[]>,
+  copilotSessionsByTenant: {} as Record<string, CopilotSession[]>,
+  copilotMemoryByTenant: {} as Record<string, string>,
 };
 
 // ============================================================
@@ -301,6 +408,7 @@ export const useStore = create<AppStore>()(
           activeTenantId: newTenant.id,
           currentUserId: newOwner.id,
           isAuthenticated: true,
+          ...buildTenantScopedViews(s, newTenant.id),
         }));
 
         get().addToast(`Selamat datang di Usaha.in, ${newOwner.name}! UMKM ${newTenant.name} berhasil didaftarkan.`, "success");
@@ -375,6 +483,7 @@ export const useStore = create<AppStore>()(
           activeTenantId: targetTenant.id,
           currentUserId: user.id,
           activityLogs: [log, ...s.activityLogs],
+          ...buildTenantScopedViews(s, targetTenant.id),
         }));
 
         get().addToast(`Selamat datang kembali, ${user.name}!`, "success");
@@ -437,13 +546,14 @@ export const useStore = create<AppStore>()(
           };
           const updatedUsers = [...users];
           updatedUsers[existingIndex] = activeUser;
-          set({
+          set((s) => ({
             tenants: updatedTenants,
             users: updatedUsers,
             currentUserId: activeUser.id,
             activeTenantId: tenantId,
             isAuthenticated: true,
-          });
+            ...buildTenantScopedViews(s, tenantId),
+          }));
         } else {
           activeUser = {
             id: userData.id,
@@ -459,13 +569,14 @@ export const useStore = create<AppStore>()(
             template: userData.template || (userData.isOwner ? "Owner" : "Karyawan"),
             permissions: userData.permissions || (userData.isOwner ? FULL_ACCESS : NO_ACCESS),
           };
-          set({
+          set((s) => ({
             tenants: updatedTenants,
             users: [activeUser, ...users],
             currentUserId: activeUser.id,
             activeTenantId: tenantId,
             isAuthenticated: true,
-          });
+            ...buildTenantScopedViews(s, tenantId),
+          }));
         }
 
         const log: ActivityLog = {
@@ -501,7 +612,12 @@ export const useStore = create<AppStore>()(
             activityLogs: [log, ...s.activityLogs],
           }));
         }
-        set({ isAuthenticated: false });
+        set((s) => ({
+          isAuthenticated: false,
+          activeTenantId: "",
+          currentUserId: "",
+          ...buildTenantScopedViews(s, ""),
+        }));
         get().addToast("Anda telah keluar dari akun.", "info");
       },
 
@@ -527,9 +643,13 @@ export const useStore = create<AppStore>()(
       setCurrentUser: (userId) => {
         const target = get().users.find((u) => u.id === userId);
         if (target) {
-          set({
-            currentUserId: userId,
-            activeTenantId: target.tenantId || get().activeTenantId,
+          set((s) => {
+            const nextTenantId = target.tenantId || s.activeTenantId;
+            return {
+              currentUserId: userId,
+              activeTenantId: nextTenantId,
+              ...buildTenantScopedViews(s, nextTenantId),
+            };
           });
         }
       },
@@ -719,15 +839,32 @@ export const useStore = create<AppStore>()(
 
       // ----- PENGELUARAN -----
       addExpense: (expenseData) => {
-        const { getCurrentUser, activityLogs, products, expenseCategories } = get();
+        const { getCurrentUser, products, expenseCategories, activeTenantId, orders, expenses, getActiveTenant } = get();
         const actor = getCurrentUser();
+        const activeTenant = getActiveTenant();
+
+        // Validasi kas usaha jika pengeluaran langsung dibayar (Lunas / Prive)
+        if (expenseData.paid) {
+          const tenantOrders = orders.filter((o) => o.tenantId === activeTenantId);
+          const tenantExpenses = expenses.filter((e) => e.tenantId === activeTenantId);
+          const initialCash = activeTenant?.businessSettings?.initialCash ?? 0;
+          const { kasEst } = calcCashPosition(tenantOrders, tenantExpenses, Date.now(), initialCash);
+          if (expenseData.amount > kasEst) {
+            get().addToast(
+              `Kas usaha tidak mencukupi (tersedia ${formatRp(Math.max(0, kasEst))}). Ubah status ke Belum Lunas atau tambah Kas Awal di Pengaturan.`,
+              "error"
+            );
+            return;
+          }
+        }
+
         const newExpense: Expense = {
           ...expenseData,
           id: genId("EXP"),
-          tenantId: get().activeTenantId,
+          tenantId: activeTenantId,
         };
 
-        // Jika ada items stok, update stok produk atau bahan baku
+        // Jika ada items stok, update stok produk atau bahan baku (khusus tenant aktif)
         const stockUpdates: Record<string, { stock: number; buyPrice: number }> = {};
         const newMovements: StockMovement[] = [];
         let updatedRawMaterials = [...(get().rawMaterials ?? [])];
@@ -744,7 +881,10 @@ export const useStore = create<AppStore>()(
             if (item.kind === "kemasan" || isKemasanCategory) {
               const matName = item.productName?.trim() || "Kemasan";
               const existingIdx = updatedRawMaterials.findIndex(
-                (m) => m.name.toLowerCase() === matName.toLowerCase() && m.category === "kemasan"
+                (m) =>
+                  m.tenantId === activeTenantId &&
+                  m.name.toLowerCase() === matName.toLowerCase() &&
+                  m.category === "kemasan"
               );
               if (existingIdx >= 0) {
                 const current = updatedRawMaterials[existingIdx];
@@ -761,7 +901,7 @@ export const useStore = create<AppStore>()(
               } else {
                 updatedRawMaterials.push({
                   id: genId("MAT"),
-                  tenantId: get().activeTenantId,
+                  tenantId: activeTenantId,
                   name: matName,
                   category: "kemasan",
                   unit: item.unit || "pcs",
@@ -771,10 +911,13 @@ export const useStore = create<AppStore>()(
                   lastPurchasePrice: unitPrice,
                 });
               }
-            } else if (item.kind === "produksi" || isProduksiCategory) {
+            } else if (item.kind === "produksi" || (!item.kind && isProduksiCategory)) {
               const matName = item.productName?.trim() || "Bahan Baku";
               const existingIdx = updatedRawMaterials.findIndex(
-                (m) => m.name.toLowerCase() === matName.toLowerCase() && m.category === "produksi"
+                (m) =>
+                  m.tenantId === activeTenantId &&
+                  m.name.toLowerCase() === matName.toLowerCase() &&
+                  m.category === "produksi"
               );
               if (existingIdx >= 0) {
                 const current = updatedRawMaterials[existingIdx];
@@ -791,7 +934,7 @@ export const useStore = create<AppStore>()(
               } else {
                 updatedRawMaterials.push({
                   id: genId("MAT"),
-                  tenantId: get().activeTenantId,
+                  tenantId: activeTenantId,
                   name: matName,
                   category: "produksi",
                   unit: item.unit || "gram",
@@ -802,12 +945,15 @@ export const useStore = create<AppStore>()(
                 });
               }
             } else {
-              // Produk Jadi (dagang)
-              const pName = item.productName?.trim() || "Produk Jadi";
+              // Belanja Stok & Bahan (Produk Jadi maupun Bahan Baku)
+              const pName = item.productName?.trim() || "Barang / Bahan";
 
-              // 1. Simpan ke rawMaterials sebagai persediaan produk jadi
+              // 1. Simpan/update ke rawMaterials (cocokkan nama di tenant aktif, non-kemasan)
               const existingIdx = updatedRawMaterials.findIndex(
-                (m) => m.name.toLowerCase() === pName.toLowerCase() && m.category === "dagang"
+                (m) =>
+                  m.tenantId === activeTenantId &&
+                  m.name.toLowerCase() === pName.toLowerCase() &&
+                  m.category !== "kemasan"
               );
               if (existingIdx >= 0) {
                 const current = updatedRawMaterials[existingIdx];
@@ -816,18 +962,18 @@ export const useStore = create<AppStore>()(
                 const newAvgCost = newStock > 0 ? Math.round((currentTotalCost + itemTotal) / newStock) : unitPrice;
                 updatedRawMaterials[existingIdx] = {
                   ...current,
+                  unit: item.unit?.trim() || current.unit || "pcs",
                   stock: newStock,
                   avgCost: newAvgCost,
-                  category: "dagang",
                   lastPurchasePrice: unitPrice,
                 };
               } else {
                 updatedRawMaterials.push({
                   id: genId("MAT"),
-                  tenantId: get().activeTenantId,
+                  tenantId: activeTenantId,
                   name: pName,
                   category: "dagang",
-                  unit: item.unit || "pcs",
+                  unit: item.unit?.trim() || "pcs",
                   stock: addedQty,
                   minStock: 5,
                   avgCost: unitPrice,
@@ -835,21 +981,24 @@ export const useStore = create<AppStore>()(
                 });
               }
 
-              // 2. Update stock & buyPrice katalog produk jika produk sudah terdaftar
+              // 2. Update stock & buyPrice katalog produk jika produk sudah terdaftar (khusus tenant aktif)
               const product = products.find(
-                (p) => p.id === item.productId || (p.name.toLowerCase() === pName.toLowerCase())
+                (p) =>
+                  p.tenantId === activeTenantId &&
+                  (p.id === item.productId || p.name.toLowerCase() === pName.toLowerCase())
               );
               if (product) {
                 const currentStock = stockUpdates[product.id]?.stock ?? product.stock;
                 stockUpdates[product.id] = {
-                  stock: currentStock + item.qty,
+                  stock: currentStock + addedQty,
                   buyPrice: unitPrice,
                 };
                 newMovements.push({
                   id: genId("SM-EXP"),
+                  tenantId: activeTenantId,
                   productId: product.id,
                   type: "purchase",
-                  qty: item.qty,
+                  qty: addedQty,
                   date: expenseData.date,
                   refId: newExpense.id,
                 });
@@ -888,11 +1037,29 @@ export const useStore = create<AppStore>()(
       },
 
       markExpensePaid: (expenseId) => {
-        const { getCurrentUser } = get();
+        const { getCurrentUser, expenses, orders, activeTenantId, getActiveTenant } = get();
         const actor = getCurrentUser();
+        const target = expenses.find((e) => e.id === expenseId);
+        if (!target || target.paid) return;
+
+        // Validasi kecukupan kas usaha sebelum melunasi utang pengeluaran
+        const activeTenant = getActiveTenant();
+        const tenantOrders = orders.filter((o) => o.tenantId === activeTenantId);
+        const tenantExpenses = expenses.filter((e) => e.tenantId === activeTenantId);
+        const initialCash = activeTenant?.businessSettings?.initialCash ?? 0;
+        const { kasEst } = calcCashPosition(tenantOrders, tenantExpenses, Date.now(), initialCash);
+
+        if (target.amount > kasEst) {
+          get().addToast(
+            `Kas usaha tidak mencukupi (tersedia ${formatRp(Math.max(0, kasEst))}) untuk melunasi tagihan ${formatRp(target.amount)}.`,
+            "error"
+          );
+          return;
+        }
+
         const log: ActivityLog = {
           id: genId("LOG"),
-          tenantId: get().activeTenantId,
+          tenantId: activeTenantId,
           userId: actor?.id ?? get().currentUserId ?? "system",
           userName: actor?.name ?? "Owner",
           action: `melunasi pengeluaran ${expenseId}`,
@@ -911,27 +1078,46 @@ export const useStore = create<AppStore>()(
       },
 
       setBudget: (categoryId, amount) => {
-        set((s) => ({
-          budgets: { ...s.budgets, [categoryId]: amount },
-        }));
+        set((s) => {
+          const tenantId = s.activeTenantId;
+          if (!tenantId) return {};
+          const prevTenantBudgets = s.budgetsByTenant?.[tenantId] ?? {};
+          const nextTenantBudgets = { ...prevTenantBudgets, [categoryId]: amount };
+          return {
+            budgetsByTenant: {
+              ...(s.budgetsByTenant ?? {}),
+              [tenantId]: nextTenantBudgets,
+            },
+            budgets: nextTenantBudgets,
+          };
+        });
       },
 
       setAnalitikAction: (id, status) => {
         set((s) => {
-          const updated = { ...s.analitikActions };
+          const tenantId = s.activeTenantId;
+          if (!tenantId) return {};
+          const updated = { ...(s.analitikActionsByTenant?.[tenantId] ?? {}) };
           if (!status) {
             delete updated[id];
           } else {
             updated[id] = status;
           }
-          return { analitikActions: updated };
+          return {
+            analitikActionsByTenant: {
+              ...(s.analitikActionsByTenant ?? {}),
+              [tenantId]: updated,
+            },
+            analitikActions: updated,
+          };
         });
       },
 
       getExpenseSumByCategory: (categoryId, monthYear) => {
-        const { expenses } = get();
+        const { expenses, activeTenantId } = get();
         return expenses
           .filter((e) => {
+            if (e.tenantId !== activeTenantId) return false;
             if (e.categoryId !== categoryId) return false;
             if (monthYear) {
               return e.date.startsWith(monthYear);
@@ -944,22 +1130,48 @@ export const useStore = create<AppStore>()(
       },
 
       addExpenseCategory: (categoryData) => {
+        const tenantId = get().activeTenantId;
         const newCat: ExpenseCategory = {
           ...categoryData,
           id: genId("CAT"),
+          tenantId,
         };
-        set((s) => ({
-          expenseCategories: [...s.expenseCategories, newCat],
-        }));
+        set((s) => {
+          const nextCustom = [...(s.customExpenseCategories ?? []), newCat];
+          return {
+            customExpenseCategories: nextCustom,
+            expenseCategories: buildTenantExpenseCategories(
+              nextCustom,
+              s.disabledCategoryIdsByTenant ?? {},
+              tenantId
+            ),
+          };
+        });
         get().addToast(`Kategori biaya "${newCat.name}" berhasil ditambahkan`, "success");
       },
 
       toggleExpenseCategoryActive: (categoryId) => {
-        set((s) => ({
-          expenseCategories: s.expenseCategories.map((c) =>
-            c.id === categoryId ? { ...c, active: !c.active } : c
-          ),
-        }));
+        set((s) => {
+          const tenantId = s.activeTenantId;
+          if (!tenantId) return {};
+          const prevDisabled = s.disabledCategoryIdsByTenant?.[tenantId] ?? [];
+          const isCurrentlyDisabled = prevDisabled.includes(categoryId);
+          const nextDisabled = isCurrentlyDisabled
+            ? prevDisabled.filter((id) => id !== categoryId)
+            : [...prevDisabled, categoryId];
+          const nextDisabledMap = {
+            ...(s.disabledCategoryIdsByTenant ?? {}),
+            [tenantId]: nextDisabled,
+          };
+          return {
+            disabledCategoryIdsByTenant: nextDisabledMap,
+            expenseCategories: buildTenantExpenseCategories(
+              s.customExpenseCategories ?? [],
+              nextDisabledMap,
+              tenantId
+            ),
+          };
+        });
         get().addToast("Status kategori berhasil diperbarui", "info");
       },
 
@@ -1000,21 +1212,97 @@ export const useStore = create<AppStore>()(
         get().addToast("Pengaturan usaha berhasil disimpan", "success");
       },
 
+      addFixedCost: (name, amount) => {
+        const { activeTenantId } = get();
+        if (!activeTenantId || !name.trim() || amount <= 0) return;
+        const newItem: FixedCostItem = {
+          id: genId("FC"),
+          name: name.trim(),
+          amount: Math.round(amount),
+        };
+        set((s) => ({
+          tenants: s.tenants.map((t) =>
+            t.id === activeTenantId
+              ? {
+                  ...t,
+                  businessSettings: {
+                    ...t.businessSettings,
+                    fixedCosts: [...(t.businessSettings?.fixedCosts ?? []), newItem],
+                  },
+                }
+              : t
+          ),
+        }));
+        get().addToast(`Biaya tetap "${newItem.name}" berhasil disimpan`, "success");
+      },
+
+      deleteFixedCost: (id) => {
+        const { activeTenantId } = get();
+        if (!activeTenantId) return;
+        set((s) => ({
+          tenants: s.tenants.map((t) =>
+            t.id === activeTenantId
+              ? {
+                  ...t,
+                  businessSettings: {
+                    ...t.businessSettings,
+                    fixedCosts: (t.businessSettings?.fixedCosts ?? []).filter((fc) => fc.id !== id),
+                  },
+                }
+              : t
+          ),
+        }));
+        get().addToast("Komponen biaya tetap dihapus", "info");
+      },
+
 
       // ----- ADD ORDER (Manual Input) -----
       addOrder: (orderData) => {
-        const { getCurrentUser, activityLogs, products } = get();
+        const { getCurrentUser, products, activeTenantId } = get();
         const actor = getCurrentUser();
         const newOrderId = genId("ORD-MAN");
+
+        // Snapshot HPP (cogsUnit) saat transaksi terjadi agar perubahan modal di masa depan tidak merusak laba historis
+        const snapshottedItems = orderData.items.map((item) => {
+          const prod = products.find((p) => p.id === item.productId);
+          return {
+            ...item,
+            cogsUnit: item.cogsUnit ?? prod?.avgCost ?? prod?.buyPrice ?? 0,
+          };
+        });
+
         const newOrder: Order = {
           ...orderData,
+          items: snapshottedItems,
           id: newOrderId,
-          tenantId: get().activeTenantId,
+          tenantId: activeTenantId,
         };
+
+        // Hitung pemakaian bahan & kemasan dari komposisi produk yang terjual (otomatis konversi satuan ke satuan stok)
+        const allMaterials = get().rawMaterials ?? [];
+        const materialDeductions: Record<string, number> = {};
+        for (const orderItem of orderData.items) {
+          const prod = products.find((p) => p.id === orderItem.productId);
+          if (prod?.recipe && prod.recipe.length > 0) {
+            for (const comp of prod.recipe) {
+              const mat = allMaterials.find(
+                (m) => m.id === comp.materialId && m.tenantId === activeTenantId
+              );
+              const usedInStockUnit = convertUnit(
+                comp.qty * orderItem.qty,
+                comp.unit,
+                mat?.unit || comp.unit
+              );
+              materialDeductions[comp.materialId] =
+                (materialDeductions[comp.materialId] ?? 0) + usedInStockUnit;
+            }
+          }
+        }
 
         // Kurangi stok untuk setiap item
         const newMovements: StockMovement[] = orderData.items.map((item) => ({
           id: genId("SM-SALE"),
+          tenantId: activeTenantId,
           productId: item.productId,
           type: "sale" as const,
           qty: -item.qty,
@@ -1024,7 +1312,7 @@ export const useStore = create<AppStore>()(
 
         const log: ActivityLog = {
           id: genId("LOG"),
-          tenantId: get().activeTenantId,
+          tenantId: activeTenantId,
           userId: actor?.id ?? get().currentUserId ?? "system",
           userName: actor?.name ?? "Owner",
           action: `menginput penjualan manual ${newOrderId} — ${orderData.items.length} item, total ${formatRp(orderData.subtotal)}`,
@@ -1039,6 +1327,13 @@ export const useStore = create<AppStore>()(
             const item = orderData.items.find((i) => i.productId === p.id);
             return item ? { ...p, stock: Math.max(0, p.stock - item.qty) } : p;
           }),
+          rawMaterials: Object.keys(materialDeductions).length > 0
+            ? (s.rawMaterials ?? []).map((m) =>
+                m.tenantId === activeTenantId && materialDeductions[m.id]
+                  ? { ...m, stock: Math.max(0, +(m.stock - materialDeductions[m.id]).toFixed(4)) }
+                  : m
+              )
+            : s.rawMaterials,
           activityLogs: [log, ...s.activityLogs],
         }));
 
@@ -1047,14 +1342,37 @@ export const useStore = create<AppStore>()(
 
       // ----- VOID ORDER -----
       voidOrder: (orderId) => {
-        const { getCurrentUser, activityLogs, orders, products } = get();
+        const { getCurrentUser, orders, products } = get();
         const actor = getCurrentUser();
         const order = orders.find((o) => o.id === orderId);
         if (!order || order.voided) return;
+        const orderTenantId = order.tenantId ?? get().activeTenantId;
+
+        // Kembalikan pemakaian bahan & kemasan dari komposisi produk yang dibatalkan (konversi satuan otomatis)
+        const allMaterials = get().rawMaterials ?? [];
+        const materialRestores: Record<string, number> = {};
+        for (const orderItem of order.items) {
+          const prod = products.find((p) => p.id === orderItem.productId);
+          if (prod?.recipe && prod.recipe.length > 0) {
+            for (const comp of prod.recipe) {
+              const mat = allMaterials.find(
+                (m) => m.id === comp.materialId && m.tenantId === orderTenantId
+              );
+              const restoreInStockUnit = convertUnit(
+                comp.qty * orderItem.qty,
+                comp.unit,
+                mat?.unit || comp.unit
+              );
+              materialRestores[comp.materialId] =
+                (materialRestores[comp.materialId] ?? 0) + restoreInStockUnit;
+            }
+          }
+        }
 
         // Kembalikan stok
         const returnMovements: StockMovement[] = order.items.map((item) => ({
           id: genId("SM-VOID"),
+          tenantId: orderTenantId,
           productId: item.productId,
           type: "adjustment" as const,
           qty: item.qty,
@@ -1065,7 +1383,7 @@ export const useStore = create<AppStore>()(
 
         const log: ActivityLog = {
           id: genId("LOG"),
-          tenantId: get().activeTenantId,
+          tenantId: orderTenantId,
           userId: actor?.id ?? get().currentUserId ?? "system",
           userName: actor?.name ?? "Pemilik Usaha",
           action: `membatalkan pesanan ${orderId}`,
@@ -1084,6 +1402,13 @@ export const useStore = create<AppStore>()(
             const item = order.items.find((i) => i.productId === p.id);
             return item ? { ...p, stock: p.stock + item.qty } : p;
           }),
+          rawMaterials: Object.keys(materialRestores).length > 0
+            ? (s.rawMaterials ?? []).map((m) =>
+                m.tenantId === orderTenantId && materialRestores[m.id]
+                  ? { ...m, stock: +(m.stock + materialRestores[m.id]).toFixed(4) }
+                  : m
+              )
+            : s.rawMaterials,
           activityLogs: [log, ...s.activityLogs],
         }));
 
@@ -1121,9 +1446,38 @@ export const useStore = create<AppStore>()(
       updateProduct: (productId, updates) => {
         set((s) => ({
           products: s.products.map((p) =>
-            p.id === productId ? { ...p, ...updates } : p
+            p.id === productId
+              ? {
+                  ...p,
+                  ...updates,
+                  ...(updates.buyPrice !== undefined ? { avgCost: updates.buyPrice } : {}),
+                }
+              : p
           ),
         }));
+        get().addToast("Data produk berhasil diperbarui", "success");
+      },
+
+      // ----- PRODUCT: DELETE -----
+      deleteProduct: (productId) => {
+        const { getCurrentUser, products, activeTenantId } = get();
+        const actor = getCurrentUser();
+        const target = products.find((p) => p.id === productId);
+        if (!target) return;
+        const log: ActivityLog = {
+          id: genId("LOG"),
+          tenantId: activeTenantId,
+          userId: actor?.id ?? get().currentUserId ?? "system",
+          userName: actor?.name ?? "Pemilik Usaha",
+          action: `menghapus produk: ${target.name} (${target.sku})`,
+          module: "produk",
+          timestamp: new Date().toISOString(),
+        };
+        set((s) => ({
+          products: s.products.filter((p) => p.id !== productId),
+          activityLogs: [log, ...s.activityLogs],
+        }));
+        get().addToast(`Produk ${target.name} telah dihapus`, "info");
       },
 
       // ----- STOCK ADJUSTMENT (E3: catatan wajib) -----
@@ -1135,6 +1489,7 @@ export const useStore = create<AppStore>()(
 
         const movement: StockMovement = {
           id: genId("SM-ADJ"),
+          tenantId: product.tenantId ?? get().activeTenantId,
           productId,
           type: "adjustment",
           qty: delta,
@@ -1298,6 +1653,116 @@ export const useStore = create<AppStore>()(
         }));
       },
 
+      // ----- AI COPILOT (RIWAYAT SESI CHAT & MEMORI PER TOKO) -----
+      appendCopilotMessage: (message) => {
+        const tenantId = get().activeTenantId;
+        if (!tenantId) return;
+        set((s) => {
+          const prev = s.copilotChatsByTenant[tenantId] ?? [];
+          const next = [...prev, message].slice(-50);
+          return {
+            copilotChatsByTenant: {
+              ...s.copilotChatsByTenant,
+              [tenantId]: next,
+            },
+          };
+        });
+      },
+
+      appendMessageToSession: (sessionId, message) => {
+        const tenantId = get().activeTenantId;
+        if (!tenantId || !sessionId) return;
+        const nowIso = message.timestamp || new Date().toISOString();
+        set((s) => {
+          const existingList = s.copilotSessionsByTenant[tenantId] ?? [];
+          const found = existingList.find((sess) => sess.id === sessionId);
+          let updatedSession: CopilotSession;
+
+          if (found) {
+            const nextMessages = [...found.messages, message].slice(-60);
+            const derivedTitle =
+              found.title === "Obrolan Baru" && message.role === "user"
+                ? message.content.trim().slice(0, 52)
+                : found.title;
+            updatedSession = {
+              ...found,
+              title: derivedTitle,
+              updatedAt: nowIso,
+              messages: nextMessages,
+            };
+          } else {
+            const initialTitle =
+              message.role === "user"
+                ? message.content.trim().slice(0, 52)
+                : "Obrolan Baru";
+            updatedSession = {
+              id: sessionId,
+              title: initialTitle || "Obrolan Baru",
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              messages: [message],
+            };
+          }
+
+          const others = existingList.filter((sess) => sess.id !== sessionId);
+          const nextList = [updatedSession, ...others].slice(0, 30);
+
+          return {
+            copilotSessionsByTenant: {
+              ...s.copilotSessionsByTenant,
+              [tenantId]: nextList,
+            },
+          };
+        });
+      },
+
+      deleteCopilotSession: (sessionId) => {
+        const tenantId = get().activeTenantId;
+        if (!tenantId) return;
+        set((s) => {
+          const existingList = s.copilotSessionsByTenant[tenantId] ?? [];
+          return {
+            copilotSessionsByTenant: {
+              ...s.copilotSessionsByTenant,
+              [tenantId]: existingList.filter((sess) => sess.id !== sessionId),
+            },
+          };
+        });
+        get().addToast("Riwayat obrolan dihapus", "info");
+      },
+
+      clearCopilotChat: () => {
+        const tenantId = get().activeTenantId;
+        if (!tenantId) return;
+        set((s) => ({
+          copilotChatsByTenant: {
+            ...s.copilotChatsByTenant,
+            [tenantId]: [],
+          },
+          copilotSessionsByTenant: {
+            ...s.copilotSessionsByTenant,
+            [tenantId]: [],
+          },
+        }));
+        get().addToast("Riwayat obrolan dibersihkan. Yuk mulai topik baru!", "info");
+      },
+
+      setCopilotMemory: (memory) => {
+        const tenantId = get().activeTenantId;
+        if (!tenantId) return;
+        const cleaned = memory.trim().slice(0, 800);
+        set((s) => ({
+          copilotMemoryByTenant: {
+            ...s.copilotMemoryByTenant,
+            [tenantId]: cleaned,
+          },
+        }));
+        get().addToast(
+          cleaned ? "Catatan memori AI berhasil disimpan" : "Catatan memori AI dikosongkan",
+          "success"
+        );
+      },
+
       // ----- RESET -----
       resetToInitial: () => {
         set({ ...INITIAL_STATE, toasts: [] });
@@ -1306,7 +1771,7 @@ export const useStore = create<AppStore>()(
     }),
     {
       name: "usaha-in-store",
-      version: 4,
+      version: 6,
       migrate: (persistedState: any, version: number) => {
         // v4: Wipe semua data transaksi/seed lama. Pertahankan user & tenant agar tidak perlu login ulang.
         if (!version || version < 4) {
@@ -1324,6 +1789,7 @@ export const useStore = create<AppStore>()(
               t.id && t.id !== "tenant-tokosejahtera"
             ),
             products: [],
+            rawMaterials: [],
             orders: [],
             expenses: [],
             customers: [],
@@ -1333,7 +1799,96 @@ export const useStore = create<AppStore>()(
             activityLogs: [],
           };
         }
-        return persistedState;
+
+        let state = persistedState;
+
+        // v5: Isolasi multi-tenant penuh untuk budgets, analitikActions, kategori kustom, dan mutasi stok.
+        if (version < 5) {
+          const tenants: Tenant[] = state?.tenants ?? [];
+          const singleTenantId = tenants.length === 1 ? tenants[0].id : "";
+          const defaultIds = new Set([
+            ...INITIAL_EXPENSE_CATEGORIES.map((c) => c.id),
+            "cat-belanja-dagang",
+            "cat-belanja-bahan",
+          ]);
+          const oldCategories: ExpenseCategory[] = state?.expenseCategories ?? [];
+          const customCats = oldCategories
+            .filter((c) => !defaultIds.has(c.id))
+            .map((c) => (c.tenantId ? c : singleTenantId ? { ...c, tenantId: singleTenantId } : null))
+            .filter((c): c is ExpenseCategory => Boolean(c));
+
+          const budgetsByTenant: Record<string, Record<string, number>> = {
+            ...(state?.budgetsByTenant ?? {}),
+          };
+          if (singleTenantId && state?.budgets && Object.keys(state.budgets).length > 0 && !budgetsByTenant[singleTenantId]) {
+            budgetsByTenant[singleTenantId] = { ...state.budgets };
+          }
+
+          const analitikActionsByTenant: Record<string, Record<string, "done" | "dismissed">> = {
+            ...(state?.analitikActionsByTenant ?? {}),
+          };
+          if (singleTenantId && state?.analitikActions && Object.keys(state.analitikActions).length > 0 && !analitikActionsByTenant[singleTenantId]) {
+            analitikActionsByTenant[singleTenantId] = { ...state.analitikActions };
+          }
+
+          const products: Product[] = state?.products ?? [];
+          const productTenantMap = new Map<string, string>();
+          products.forEach((p) => {
+            if (p.id && p.tenantId) productTenantMap.set(p.id, p.tenantId);
+          });
+          const stockMovements: StockMovement[] = (state?.stockMovements ?? []).map((m: StockMovement) => ({
+            ...m,
+            tenantId: m.tenantId || productTenantMap.get(m.productId),
+          }));
+
+          state = {
+            ...state,
+            customExpenseCategories: customCats,
+            disabledCategoryIdsByTenant: { ...(state?.disabledCategoryIdsByTenant ?? {}) },
+            budgetsByTenant,
+            analitikActionsByTenant,
+            stockMovements,
+          };
+        }
+
+        // v6: Gabungkan kategori cat-belanja-dagang & cat-belanja-bahan menjadi cat-belanja-stok
+        if (version < 6) {
+          const expenses: Expense[] = (state?.expenses ?? []).map((e: Expense) => ({
+            ...e,
+            categoryId: normalizeLegacyStockCategoryId(e.categoryId),
+          }));
+          const customCats: ExpenseCategory[] = (state?.customExpenseCategories ?? []).filter(
+            (c: ExpenseCategory) =>
+              c.id !== "cat-belanja-dagang" &&
+              c.id !== "cat-belanja-bahan" &&
+              c.id !== "cat-belanja-stok"
+          );
+          const budgetsByTenant = normalizeBudgetsByTenant(state?.budgetsByTenant);
+          const disabledCategoryIdsByTenant = normalizeDisabledCategoriesByTenant(
+            state?.disabledCategoryIdsByTenant
+          );
+          const analitikActionsByTenant = state?.analitikActionsByTenant ?? {};
+          const activeTenantId: string = state?.activeTenantId ?? "";
+
+          state = {
+            ...state,
+            expenses,
+            customExpenseCategories: customCats,
+            budgetsByTenant,
+            disabledCategoryIdsByTenant,
+            ...buildTenantScopedViews(
+              {
+                customExpenseCategories: customCats,
+                disabledCategoryIdsByTenant,
+                budgetsByTenant,
+                analitikActionsByTenant,
+              },
+              activeTenantId
+            ),
+          };
+        }
+
+        return state;
       },
       onRehydrateStorage: () => (state) => {
         if (state) {
@@ -1359,13 +1914,66 @@ export const useStore = create<AppStore>()(
           state.tenants = (state.tenants || []).filter((t) => t.id && t.id !== "tenant-tokosejahtera");
           state.users = (state.users || []).filter((u) => u.tenantId && u.tenantId !== "tenant-tokosejahtera" && u.id !== "owner-1");
           state.products = (state.products || []).filter((p) => p.tenantId && p.tenantId !== "tenant-tokosejahtera" && !isOldSeed(p.id));
+          state.rawMaterials = (state.rawMaterials || []).filter((m) => m.tenantId && m.tenantId !== "tenant-tokosejahtera");
           state.orders = (state.orders || []).filter((o) => o.tenantId && o.tenantId !== "tenant-tokosejahtera" && !isOldSeed(o.id));
-          state.expenses = (state.expenses || []).filter((e) => e.tenantId && e.tenantId !== "tenant-tokosejahtera" && !isOldSeed(e.id));
+          state.expenses = (state.expenses || [])
+            .filter((e) => e.tenantId && e.tenantId !== "tenant-tokosejahtera" && !isOldSeed(e.id))
+            .map((e) => ({ ...e, categoryId: normalizeLegacyStockCategoryId(e.categoryId) }));
           state.customers = (state.customers || []).filter((c) => c.tenantId && c.tenantId !== "tenant-tokosejahtera" && !isOldSeed(c.id));
           state.suppliers = (state.suppliers || []).filter((s) => s.tenantId && s.tenantId !== "tenant-tokosejahtera" && !isOldSeed(s.id));
           state.purchases = (state.purchases || []).filter((p) => p.tenantId && p.tenantId !== "tenant-tokosejahtera" && !isOldSeed(p.id));
-          state.stockMovements = (state.stockMovements || []).filter((m) => m.tenantId && m.tenantId !== "tenant-tokosejahtera");
+
+          // Backfill tenantId pada stockMovements lama berdasarkan produk terkait
+          const productTenantMap = new Map<string, string>();
+          state.products.forEach((p) => {
+            if (p.id && p.tenantId) productTenantMap.set(p.id, p.tenantId);
+          });
+          state.stockMovements = (state.stockMovements || [])
+            .map((m) => ({ ...m, tenantId: m.tenantId || productTenantMap.get(m.productId) }))
+            .filter((m) => m.tenantId && m.tenantId !== "tenant-tokosejahtera");
+
           state.activityLogs = (state.activityLogs || []).filter((l) => l.tenantId && l.tenantId !== "tenant-tokosejahtera");
+
+          // Sinkronkan view per-tenant untuk kategori, anggaran, dan checklist analitik
+          state.customExpenseCategories = (state.customExpenseCategories || []).filter(
+            (c) =>
+              c.id !== "cat-belanja-dagang" &&
+              c.id !== "cat-belanja-bahan" &&
+              c.id !== "cat-belanja-stok"
+          );
+          state.disabledCategoryIdsByTenant = normalizeDisabledCategoriesByTenant(
+            state.disabledCategoryIdsByTenant
+          );
+          state.budgetsByTenant = normalizeBudgetsByTenant(state.budgetsByTenant);
+          state.analitikActionsByTenant = state.analitikActionsByTenant || {};
+          state.copilotChatsByTenant = state.copilotChatsByTenant || {};
+          state.copilotSessionsByTenant = state.copilotSessionsByTenant || {};
+          // Migrasi otomatis riwayat chat tunggal lama ke format multi-sesi
+          Object.entries(state.copilotChatsByTenant).forEach(([tId, msgs]) => {
+            if (
+              Array.isArray(msgs) &&
+              msgs.length > 0 &&
+              (!state.copilotSessionsByTenant[tId] || state.copilotSessionsByTenant[tId].length === 0)
+            ) {
+              const firstUser = msgs.find((m) => m.role === "user");
+              const firstTs = msgs[0]?.timestamp || new Date().toISOString();
+              const lastTs = msgs[msgs.length - 1]?.timestamp || firstTs;
+              state.copilotSessionsByTenant[tId] = [
+                {
+                  id: `chat-migrated-${tId}`,
+                  title: firstUser ? firstUser.content.trim().slice(0, 52) : "Obrolan Sebelumnya",
+                  createdAt: firstTs,
+                  updatedAt: lastTs,
+                  messages: msgs,
+                },
+              ];
+            }
+          });
+          state.copilotMemoryByTenant = state.copilotMemoryByTenant || {};
+          const scoped = buildTenantScopedViews(state, state.activeTenantId || "");
+          state.expenseCategories = scoped.expenseCategories;
+          state.budgets = scoped.budgets;
+          state.analitikActions = scoped.analitikActions;
         }
       },
       // Persist semua kecuali toasts
@@ -1385,8 +1993,15 @@ export const useStore = create<AppStore>()(
         activityLogs: s.activityLogs,
         expenses: s.expenses,
         expenseCategories: s.expenseCategories,
+        customExpenseCategories: s.customExpenseCategories,
+        disabledCategoryIdsByTenant: s.disabledCategoryIdsByTenant,
         budgets: s.budgets,
+        budgetsByTenant: s.budgetsByTenant,
         analitikActions: s.analitikActions,
+        analitikActionsByTenant: s.analitikActionsByTenant,
+        copilotChatsByTenant: s.copilotChatsByTenant,
+        copilotSessionsByTenant: s.copilotSessionsByTenant,
+        copilotMemoryByTenant: s.copilotMemoryByTenant,
       }),
     }
   )

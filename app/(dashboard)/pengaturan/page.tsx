@@ -3,15 +3,16 @@
 import { useState, useMemo } from "react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageIntro } from "@/components/ui/PageIntro";
+import { NumberInput } from "@/components/ui/NumberInput";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useStore } from "@/lib/store";
 import { formatRp } from "@/lib/finance";
 import { redirect } from "next/navigation";
-import type { BusinessType, ExpenseCategoryGroup } from "@/types";
+import type { ExpenseCategoryGroup } from "@/types";
 import {
   Building2, Tag, ShieldCheck, DollarSign,
   Plus, Save, Check, RefreshCw, AlertTriangle, Layers,
-  Trash2, Sliders, ToggleLeft, ToggleRight, X, Info
+  Trash2, Sliders, ToggleLeft, ToggleRight, X, Info, Lock, Unlock, KeyRound, Eye, EyeOff
 } from "lucide-react";
 
 export default function PengaturanPage() {
@@ -28,6 +29,8 @@ export default function PengaturanPage() {
   );
 
   const updateTenantSettings = useStore((s) => s.updateTenantSettings);
+  const addFixedCost = useStore((s) => s.addFixedCost);
+  const deleteFixedCost = useStore((s) => s.deleteFixedCost);
   const addExpenseCategory = useStore((s) => s.addExpenseCategory);
   const toggleExpenseCategoryActive = useStore((s) => s.toggleExpenseCategoryActive);
   const setBudget = useStore((s) => s.setBudget);
@@ -41,14 +44,8 @@ export default function PengaturanPage() {
   // --- 1. Info Usaha State ---
   const [businessName, setBusinessName] = useState(activeTenant?.name ?? "");
   const [businessCategory, setBusinessCategory] = useState(activeTenant?.businessType ?? "Kuliner & F&B");
-  const [businessType, setBusinessType] = useState<BusinessType>(
-    activeTenant?.businessSettings?.businessType ?? "dagang"
-  );
   const [useStock, setUseStock] = useState(activeTenant?.businessSettings?.useStock ?? true);
   const [useShipping, setUseShipping] = useState(activeTenant?.businessSettings?.useShipping ?? true);
-  const [useProduction, setUseProduction] = useState(
-    activeTenant?.businessSettings?.useProduction ?? (activeTenant?.businessSettings?.businessType === "produksi")
-  );
 
   // --- Saldo Awal State ---
   const [initialCash, setInitialCash] = useState(activeTenant?.businessSettings?.initialCash ?? 0);
@@ -65,7 +62,13 @@ export default function PengaturanPage() {
     () => rawProducts.filter((p) => p.tenantId === activeTenantId),
     [rawProducts, activeTenantId]
   );
-  const isInitialLocked = (orders.length > 0 || expenses.length > 0) || (activeTenant?.businessSettings?.initialLocked ?? false);
+  const hasAutoLock = (orders.length > 0 || expenses.length > 0) || (activeTenant?.businessSettings?.initialLocked ?? false);
+  const [isInitialUnlocked, setIsInitialUnlocked] = useState(false);
+  const [isUnlockModalOpen, setIsUnlockModalOpen] = useState(false);
+  const [unlockPassword, setUnlockPassword] = useState("");
+  const [showUnlockPassword, setShowUnlockPassword] = useState(false);
+  const [unlockError, setUnlockError] = useState("");
+  const isInitialLocked = hasAutoLock && !isInitialUnlocked;
   const initialStockValue = useMemo(() => {
     return products.reduce((s, p) => s + Math.max(0, p.stock) * (p.avgCost ?? p.buyPrice), 0);
   }, [products]);
@@ -79,14 +82,10 @@ export default function PengaturanPage() {
   // --- 3. Spending Limits State ---
   const [budgetInputs, setBudgetInputs] = useState<Record<string, number>>(budgets);
 
-  // --- 4. Fixed Recurring Costs State ---
-  const [fixedCosts, setFixedCosts] = useState<Array<{ id: string; name: string; amount: number }>>([
-    { id: "fc-1", name: "Gaji Karyawan Operasional", amount: 1_800_000 },
-    { id: "fc-2", name: "Sewa Tempat / Ruko Bulanan", amount: 500_000 },
-    { id: "fc-3", name: "Tagihan Listrik, Air & Internet", amount: 200_000 },
-  ]);
+  // --- 4. Fixed Recurring Costs (tersimpan riil per tenant di store) ---
+  const fixedCosts = activeTenant?.businessSettings?.fixedCosts ?? [];
   const [newFixedCostName, setNewFixedCostName] = useState("");
-  const [newFixedCostAmount, setNewFixedCostAmount] = useState("");
+  const [newFixedCostAmount, setNewFixedCostAmount] = useState(0);
 
   // Spending month calculation for display
   const now = new Date();
@@ -97,14 +96,57 @@ export default function PengaturanPage() {
   }, [expenses]);
 
   function handleSaveBusinessInfo() {
-    updateTenantSettings(businessName, businessType, {
+    updateTenantSettings(businessName, activeTenant?.businessSettings?.businessType ?? "dagang", {
       useStock,
       useShipping,
-      useProduction,
+      useProduction: activeTenant?.businessSettings?.useProduction ?? false,
       initialCash: Number(initialCash) || 0,
       initialReceivable: Number(initialReceivable) || 0,
       initialPayable: Number(initialPayable) || 0,
     });
+    if (isInitialUnlocked) {
+      setIsInitialUnlocked(false);
+    }
+  }
+
+  function handleOpenUnlockModal() {
+    setUnlockPassword("");
+    setUnlockError("");
+    setShowUnlockPassword(false);
+    setIsUnlockModalOpen(true);
+  }
+
+  function handleUnlockSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setUnlockError("");
+
+    if (!unlockPassword) {
+      setUnlockError("Masukkan kata sandi akun Anda terlebih dahulu.");
+      return;
+    }
+
+    if (!user?.password) {
+      setUnlockError("Akun ini belum memiliki kata sandi tersimpan. Atur kata sandi dulu di halaman Profil.");
+      return;
+    }
+
+    if (unlockPassword !== user.password) {
+      setUnlockError("Kata sandi tidak sesuai. Silakan periksa kembali.");
+      return;
+    }
+
+    setIsInitialUnlocked(true);
+    setIsUnlockModalOpen(false);
+    setUnlockPassword("");
+    setUnlockError("");
+    addToast("Kunci saldo awal berhasil dibuka. Ubah nominal lalu klik Simpan.", "success");
+  }
+
+  function handleCancelUnlock() {
+    setInitialCash(activeTenant?.businessSettings?.initialCash ?? 0);
+    setInitialReceivable(activeTenant?.businessSettings?.initialReceivable ?? 0);
+    setInitialPayable(activeTenant?.businessSettings?.initialPayable ?? 0);
+    setIsInitialUnlocked(false);
   }
 
   function handleAddCategory(e: React.FormEvent) {
@@ -130,21 +172,15 @@ export default function PengaturanPage() {
 
   function handleAddFixedCost(e: React.FormEvent) {
     e.preventDefault();
-    const amountNum = parseFloat(newFixedCostAmount.replace(/[^0-9]/g, ""));
-    if (!newFixedCostName.trim() || isNaN(amountNum) || amountNum <= 0) return;
+    if (!newFixedCostName.trim() || newFixedCostAmount <= 0) return;
 
-    setFixedCosts((prev) => [
-      ...prev,
-      { id: `fc-${Date.now()}`, name: newFixedCostName.trim(), amount: amountNum },
-    ]);
+    addFixedCost(newFixedCostName.trim(), newFixedCostAmount);
     setNewFixedCostName("");
-    setNewFixedCostAmount("");
-    addToast("Komponen biaya tetap berhasil ditambahkan", "success");
+    setNewFixedCostAmount(0);
   }
 
   function handleDeleteFixedCost(id: string) {
-    setFixedCosts((prev) => prev.filter((item) => item.id !== id));
-    addToast("Komponen biaya tetap dihapus", "info");
+    deleteFixedCost(id);
   }
 
   const totalFixedCost = fixedCosts.reduce((s, fc) => s + fc.amount, 0);
@@ -153,6 +189,7 @@ export default function PengaturanPage() {
     <DashboardLayout
       title="Pengaturan Usaha"
       subtitle="Kelola profil toko, saldo awal, dan batas anggaran pengeluaran"
+      ownerOnly
     >
       <div className="space-y-6 max-w-5xl pb-16 animate-fade-in">
         <PageIntro
@@ -160,7 +197,7 @@ export default function PengaturanPage() {
           description="Kelola profil toko, saldo modal awal, dan batas anggaran pengeluaran bulanan."
           guideTitle="Panduan Pengaturan Usaha"
           guideSteps={[
-            "Atur Nama dan Tipe Usaha (Produk Jadi/Reseller atau Produksi Sendiri) untuk menyesuaikan modul yang aktif.",
+            "Atur Nama, Jenis Usaha, serta aktifkan modul operasional (Stok & Pengiriman) sesuai kebutuhan toko.",
             "Tentukan Saldo Awal (kas/bank) sebelum mulai mencatat transaksi. Saldo akan otomatis terkunci setelah transaksi pertama.",
             "Tentukan batas anggaran bulanan pada tiap kategori pengeluaran untuk memantau potensi pemborosan.",
             "Daftarkan biaya tetap bulanan (seperti gaji atau sewa ruko) untuk menghitung kalkulasi Uang Aman Ditarik.",
@@ -183,9 +220,9 @@ export default function PengaturanPage() {
               <Building2 className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-[hsl(var(--foreground))]">Informasi & Tipe Usaha</h3>
+              <h3 className="text-sm font-bold text-[hsl(var(--foreground))]">Informasi Usaha</h3>
               <p className="text-xs text-[hsl(var(--muted-fg))] mt-0.5">
-                Identitas toko dan alur model bisnis operasional
+                Identitas toko dan pengaturan modul operasional aktif
               </p>
             </div>
           </div>
@@ -213,47 +250,6 @@ export default function PengaturanPage() {
                 placeholder="Contoh: F&B / Kuliner, Fashion, Kopi, Manufaktur Sepatu"
                 className="w-full px-3.5 py-2.5 rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
               />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-semibold text-[hsl(var(--foreground))]">
-              Tipe Usaha <span className="text-red-500">*</span>
-            </label>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {[
-                {
-                  key: "dagang" as const,
-                  label: "Produk Jadi (Retail / Reseller)",
-                  desc: "Membeli barang jadi dan langsung menjualnya kembali tanpa mengolah.",
-                },
-                {
-                  key: "produksi" as const,
-                  label: "Produksi Sendiri (Olahan)",
-                  desc: "Mengolah bahan baku menjadi produk jadi melalui resep/proses produksi.",
-                },
-              ].map((t) => (
-                <button
-                  key={t.key}
-                  type="button"
-                  onClick={() => {
-                    setBusinessType(t.key);
-                    setUseProduction(t.key === "produksi");
-                    setUseStock(true);
-                    setUseShipping(true);
-                  }}
-                  className={`p-3.5 rounded-xl border text-left transition-all ${businessType === t.key
-                      ? "bg-blue-50 dark:bg-blue-950/40 border-blue-500 text-blue-700 dark:text-blue-300 font-semibold shadow-xs ring-1 ring-blue-500"
-                      : "bg-[hsl(var(--card))] border-[hsl(var(--border))] text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))] hover:border-blue-300"
-                    }`}
-                >
-                  <div className="text-sm font-bold text-[hsl(var(--foreground))] flex items-center justify-between">
-                    {t.label}
-                    {businessType === t.key && <Check className="w-4 h-4 text-blue-600 dark:text-blue-400" />}
-                  </div>
-                  <div className="text-xs text-[hsl(var(--muted-fg))] mt-1.5 leading-relaxed">{t.desc}</div>
-                </button>
-              ))}
             </div>
           </div>
 
@@ -307,12 +303,46 @@ export default function PengaturanPage() {
               </div>
             </div>
             {isInitialLocked ? (
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-300 dark:border-amber-800 flex items-center gap-1.5 w-fit">
-                🔒 Saldo Awal Terkunci
-              </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-300 dark:border-amber-800 inline-flex items-center gap-1.5 w-fit whitespace-nowrap shrink-0">
+                  <Lock className="w-3 h-3 shrink-0" />
+                  Saldo Awal Terkunci
+                </span>
+                <button
+                  type="button"
+                  onClick={handleOpenUnlockModal}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  Buka Kunci
+                </button>
+              </div>
+            ) : hasAutoLock && isInitialUnlocked ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300 border border-blue-300 dark:border-blue-800 inline-flex items-center gap-1.5 w-fit whitespace-nowrap shrink-0">
+                  <Unlock className="w-3 h-3 shrink-0" />
+                  Terbuka (Mode Koreksi)
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSaveBusinessInfo}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5 shrink-0" />
+                  Simpan &amp; Kunci Kembali
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancelUnlock}
+                  className="px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] hover:bg-[hsl(var(--muted))] text-[hsl(var(--muted-fg))] text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
             ) : (
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 flex items-center gap-1.5 w-fit">
-                ✓ Siap Dikonfigurasi
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 inline-flex items-center gap-1.5 w-fit whitespace-nowrap shrink-0">
+                <Check className="w-3 h-3 shrink-0" />
+                Siap Dikonfigurasi
               </span>
             )}
           </div>
@@ -321,7 +351,16 @@ export default function PengaturanPage() {
             <div className="p-3.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs flex items-start gap-2.5">
               <Info className="w-4 h-4 shrink-0 mt-0.5" />
               <div>
-                <strong>Saldo awal dikunci</strong> karena transaksi operasional sudah tercatat. Perubahan saldo kas atau stok selanjutnya dilakukan melalui transaksi harian atau menu penyesuaian stok.
+                <strong>Saldo awal dikunci</strong> karena transaksi operasional sudah tercatat. Jika perlu melakukan koreksi saldo awal, klik tombol <strong>Buka Kunci</strong> dan masukkan kata sandi akun Anda.
+              </div>
+            </div>
+          )}
+
+          {hasAutoLock && isInitialUnlocked && (
+            <div className="p-3.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-300 text-xs flex items-start gap-2.5">
+              <Unlock className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <strong>Mode koreksi aktif.</strong> Silakan sesuaikan nominal Kas Awal, Piutang Awal, atau Utang Awal di bawah, lalu klik <strong>Simpan &amp; Kunci Kembali</strong>.
               </div>
             </div>
           )}
@@ -331,13 +370,12 @@ export default function PengaturanPage() {
               <label className="text-xs font-semibold text-[hsl(var(--foreground))]">Kas Awal (Uang Tunai / Bank)</label>
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-[hsl(var(--muted-fg))] font-semibold">Rp</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="50000"
+                <NumberInput
+                  min={0}
+                  step={50000}
                   disabled={isInitialLocked}
                   value={initialCash}
-                  onChange={(e) => setInitialCash(parseFloat(e.target.value) || 0)}
+                  onChange={setInitialCash}
                   className="w-full px-3 py-1.5 rounded-md border border-[hsl(var(--input))] bg-[hsl(var(--card))] text-xs font-bold text-[hsl(var(--foreground))] focus:outline-none disabled:opacity-60"
                 />
               </div>
@@ -358,13 +396,12 @@ export default function PengaturanPage() {
               <label className="text-xs font-semibold text-[hsl(var(--foreground))]">Piutang Awal (Opsional)</label>
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-[hsl(var(--muted-fg))] font-semibold">Rp</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="50000"
+                <NumberInput
+                  min={0}
+                  step={50000}
                   disabled={isInitialLocked}
                   value={initialReceivable}
-                  onChange={(e) => setInitialReceivable(parseFloat(e.target.value) || 0)}
+                  onChange={setInitialReceivable}
                   className="w-full px-3 py-1.5 rounded-md border border-[hsl(var(--input))] bg-[hsl(var(--card))] text-xs font-bold text-[hsl(var(--foreground))] focus:outline-none disabled:opacity-60"
                 />
               </div>
@@ -375,13 +412,12 @@ export default function PengaturanPage() {
               <label className="text-xs font-semibold text-[hsl(var(--foreground))]">Utang Awal (Opsional)</label>
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-[hsl(var(--muted-fg))] font-semibold">Rp</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="50000"
+                <NumberInput
+                  min={0}
+                  step={50000}
                   disabled={isInitialLocked}
                   value={initialPayable}
-                  onChange={(e) => setInitialPayable(parseFloat(e.target.value) || 0)}
+                  onChange={setInitialPayable}
                   className="w-full px-3 py-1.5 rounded-md border border-[hsl(var(--input))] bg-[hsl(var(--card))] text-xs font-bold text-[hsl(var(--foreground))] focus:outline-none disabled:opacity-60"
                 />
               </div>
@@ -473,15 +509,14 @@ export default function PengaturanPage() {
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <span className="text-[hsl(var(--muted-fg))]">Rp</span>
-                          <input
-                            type="number"
-                            min="0"
-                            step="50000"
-                            value={budgetInputs[cat.id] ?? 0}
-                            onChange={(e) =>
+                          <NumberInput
+                            min={0}
+                            step={50000}
+                            value={budgetInputs[cat.id] ?? budgets[cat.id] ?? 0}
+                            onChange={(val) =>
                               setBudgetInputs((prev) => ({
                                 ...prev,
-                                [cat.id]: parseFloat(e.target.value) || 0,
+                                [cat.id]: val,
                               }))
                             }
                             placeholder="0"
@@ -529,27 +564,34 @@ export default function PengaturanPage() {
           </div>
 
           <div className="space-y-2">
-            {fixedCosts.map((item) => (
-              <div
-                key={item.id}
-                className="p-3.5 rounded-lg bg-[hsl(var(--muted))] border border-[hsl(var(--border))] flex items-center justify-between gap-4"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-2 h-2 rounded-full bg-emerald-500" />
-                  <span className="text-sm font-medium text-[hsl(var(--foreground))]">{item.name}</span>
-                </div>
-                <div className="flex items-center gap-4">
-                  <span className="text-sm font-bold text-[hsl(var(--foreground))]">{formatRp(item.amount)} / bln</span>
-                  <button
-                    onClick={() => handleDeleteFixedCost(item.id)}
-                    className="p-1 text-[hsl(var(--muted-fg))] hover:text-red-600 transition-colors"
-                    title="Hapus"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+            {fixedCosts.length === 0 ? (
+              <div className="p-4 rounded-lg border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--muted))]/40 text-xs text-[hsl(var(--muted-fg))] text-center">
+                Belum ada biaya tetap bulanan terdaftar. Tambahkan biaya wajib seperti sewa tempat, gaji karyawan, atau listrik/internet agar perhitungan <strong>Batas Aman Tarik Laba</strong> lebih akurat.
               </div>
-            ))}
+            ) : (
+              fixedCosts.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3.5 rounded-lg bg-[hsl(var(--muted))] border border-[hsl(var(--border))] flex items-center justify-between gap-4"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <span className="text-sm font-medium text-[hsl(var(--foreground))]">{item.name}</span>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <span className="text-sm font-bold text-[hsl(var(--foreground))]">{formatRp(item.amount)} / bln</span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteFixedCost(item.id)}
+                      className="p-1 text-[hsl(var(--muted-fg))] hover:text-red-600 transition-colors cursor-pointer"
+                      title="Hapus"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
 
           {/* Add New Fixed Cost Form */}
@@ -559,31 +601,140 @@ export default function PengaturanPage() {
           >
             <input
               type="text"
-              placeholder="Nama biaya tetap (misal: Langganan Software / POS)"
+              placeholder="Nama biaya tetap (misal: Sewa Ruko, Gaji, Listrik)"
               value={newFixedCostName}
               onChange={(e) => setNewFixedCostName(e.target.value)}
               className="flex-1 px-3.5 py-2 rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 w-full sm:w-auto"
             />
-            <input
-              type="number"
-              placeholder="Nominal per bulan (Rp)"
-              value={newFixedCostAmount}
-              onChange={(e) => setNewFixedCostAmount(e.target.value)}
-              className="w-full sm:w-48 px-3.5 py-2 rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-            />
+            <div className="flex items-center gap-1.5 w-full sm:w-48">
+              <span className="text-xs text-[hsl(var(--muted-fg))] font-semibold">Rp</span>
+              <NumberInput
+                min={0}
+                step={50000}
+                placeholder="0"
+                value={newFixedCostAmount}
+                onChange={setNewFixedCostAmount}
+                className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--input))] bg-[hsl(var(--card))] text-[hsl(var(--foreground))] text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+              />
+            </div>
             <button
               type="submit"
-              className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors shrink-0 shadow-sm"
+              className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors shrink-0 shadow-sm cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" /> Tambah
             </button>
           </form>
         </div>
 
+        {/* MODAL: BUKA KUNCI SALDO AWAL (VERIFIKASI PASSWORD AKUN) */}
+        {isUnlockModalOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            onClick={() => setIsUnlockModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-[hsl(var(--card))] border border-[hsl(var(--border))] shadow-2xl p-6 space-y-5 animate-fade-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-[hsl(var(--foreground))]">Buka Kunci Saldo Awal</h3>
+                    <p className="text-[11px] text-[hsl(var(--muted-fg))]">
+                      Verifikasi kata sandi akun pemilik untuk koreksi modal awal
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsUnlockModalOpen(false)}
+                  className="p-1 rounded-lg text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleUnlockSubmit} className="space-y-4">
+                <div className="p-3 rounded-lg bg-[hsl(var(--muted))] border border-[hsl(var(--border))] text-xs space-y-0.5">
+                  <div className="text-[11px] text-[hsl(var(--muted-fg))]">Akun yang sedang login:</div>
+                  <div className="font-bold text-[hsl(var(--foreground))]">
+                    {user?.name ?? "Pemilik Usaha"}
+                  </div>
+                  {user?.loginEmail && (
+                    <div className="font-mono text-[11px] text-blue-600 dark:text-blue-400">
+                      {user.loginEmail}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[hsl(var(--foreground))]">
+                    Kata Sandi Akun <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showUnlockPassword ? "text" : "password"}
+                      autoFocus
+                      value={unlockPassword}
+                      onChange={(e) => {
+                        setUnlockPassword(e.target.value);
+                        if (unlockError) setUnlockError("");
+                      }}
+                      placeholder="Masukkan kata sandi akun Anda"
+                      className={`w-full px-3.5 py-2.5 pr-10 rounded-lg border bg-[hsl(var(--card))] text-[hsl(var(--foreground))] text-sm focus:outline-none focus:ring-2 ${
+                        unlockError
+                          ? "border-red-500 focus:ring-red-500/30"
+                          : "border-[hsl(var(--input))] focus:ring-amber-500/30"
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowUnlockPassword((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                      aria-label={showUnlockPassword ? "Sembunyikan kata sandi" : "Lihat kata sandi"}
+                    >
+                      {showUnlockPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  {unlockError && (
+                    <p className="text-xs text-red-500 font-medium">{unlockError}</p>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-[hsl(var(--border))]">
+                  <button
+                    type="button"
+                    onClick={() => setIsUnlockModalOpen(false)}
+                    className="px-4 py-2 rounded-lg text-xs font-semibold text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))] cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs shadow-sm inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Unlock className="w-3.5 h-3.5" />
+                    Verifikasi &amp; Buka Kunci
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {/* MODAL: TAMBAH KATEGORI BIAYA */}
         {isAddCatModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-            <div className="w-full max-w-md p-6 rounded-2xl bg-[hsl(var(--card))] border border-[hsl(var(--border))] shadow-2xl space-y-4">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            onClick={() => setIsAddCatModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl bg-[hsl(var(--card))] border border-[hsl(var(--border))] shadow-2xl space-y-4 animate-fade-in"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-3">
                 <h3 className="text-base font-bold text-[hsl(var(--foreground))]">Tambah Kategori Biaya Kustom</h3>
                 <button

@@ -22,13 +22,14 @@ function ToastItem({ toast }: { toast: Toast }) {
   const removeToast = useStore((s) => s.removeToast);
   return (
     <div
-      className={`flex items-start gap-3 p-3 rounded-lg border border-l-4 ${borderColors[toast.type]} bg-[hsl(var(--card))] shadow-lg animate-fade-in min-w-[280px] max-w-[360px]`}
+      className={`flex items-start gap-2.5 p-3 rounded-lg border border-l-4 ${borderColors[toast.type]} bg-[hsl(var(--card))] shadow-lg animate-fade-in min-w-[260px] max-w-[360px]`}
     >
-      {icons[toast.type]}
-      <p className="text-sm flex-1 leading-snug">{toast.message}</p>
+      <div className="mt-0.5 shrink-0">{icons[toast.type]}</div>
+      <p className="text-sm flex-1 min-w-0 break-words leading-snug pr-1">{toast.message}</p>
       <button
         onClick={() => removeToast(toast.id)}
-        className="shrink-0 text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))] transition-colors"
+        aria-label="Tutup notifikasi"
+        className="shrink-0 p-1 -mr-1 -mt-0.5 rounded-md text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))] transition-colors cursor-pointer"
       >
         <X className="w-3.5 h-3.5" />
       </button>

@@ -94,8 +94,8 @@ export default function LogAktivitasPage() {
                             <span className="font-medium text-sm">{userName}</span>
                           </div>
                         </td>
-                        <td className="px-4 py-3">
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-[hsl(var(--muted))] border border-[hsl(var(--border))] font-medium">
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className="inline-block whitespace-nowrap text-[11px] px-2.5 py-0.5 rounded-full bg-[hsl(var(--muted))] border border-[hsl(var(--border))] font-medium">
                             {MODULE_LABEL[log.module] ?? log.module}
                           </span>
                         </td>

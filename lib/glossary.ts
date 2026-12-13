@@ -96,7 +96,7 @@ export const GLOSSARY: Record<string, GlossaryItem> = {
   },
   uang_aman: {
     key: "uang_aman",
-    simpleTerm: "Uang yang boleh kamu ambil",
+    simpleTerm: "Batas Aman Tarik Laba",
     technicalTerm: "Safe Withdrawal Limit",
     tooltip: "Jumlah kas yang aman ditarik untuk keperluan pribadi setelah dikurangi biaya wajib 30 hari ke depan dan cadangan kas.",
   },

@@ -23,8 +23,7 @@ import {
 // ============================================================
 
 export const INITIAL_EXPENSE_CATEGORIES: ExpenseCategory[] = [
-  { id: "cat-belanja-dagang", name: "Belanja Produk Jadi (Reseller)", group: "cogs", active: true, isStockRelated: true, stockKind: "dagang" },
-  { id: "cat-belanja-bahan", name: "Belanja Bahan Baku (Produksi Sendiri)", group: "cogs", active: true, isStockRelated: true, stockKind: "produksi" },
+  { id: "cat-belanja-stok", name: "Belanja Stok & Bahan",       group: "cogs",      active: true, isStockRelated: true },
   { id: "cat-kemasan",      name: "Kemasan",                    group: "cogs",      active: true, isStockRelated: true, stockKind: "kemasan" },
   { id: "cat-iklan",        name: "Iklan & Promosi",            group: "selling",   active: true },
   { id: "cat-ongkir",       name: "Ongkir Ditanggung Penjual",  group: "selling",   active: true },

@@ -80,6 +80,9 @@ export default function KeuanganPage() {
   const rawOrders = useStore((s) => s.orders);
   const rawExpenses = useStore((s) => s.expenses);
   const rawProducts = useStore((s) => s.products);
+  const allRawMaterials = useStore((s) => s.rawMaterials);
+  const getActiveTenant = useStore((s) => s.getActiveTenant);
+  const activeTenant = getActiveTenant();
   const activeTenantId = useStore((s) => s.activeTenantId);
   const orders = useMemo(
     () => rawOrders.filter((o) => o.tenantId === activeTenantId),
@@ -93,9 +96,11 @@ export default function KeuanganPage() {
     () => rawProducts.filter((p) => p.tenantId === activeTenantId),
     [rawProducts, activeTenantId]
   );
+  const rawMaterials = useMemo(
+    () => (allRawMaterials ?? []).filter((m) => m.tenantId === activeTenantId),
+    [allRawMaterials, activeTenantId]
+  );
   const expenseCategories = useStore((s) => s.expenseCategories);
-
-  if (!canView) redirect("/tidak-ada-akses");
 
   const [period, setPeriod] = useState<Period>("monthly");
   const [tab, setTab] = useState<Tab>("labarugi");
@@ -148,20 +153,54 @@ export default function KeuanganPage() {
     const netProfit = grossProfit - totalSelling - operatingExpense - otherExpense;
     const margin = netRevenue > 0 ? Math.round((netProfit / netRevenue) * 100) : 0;
 
-    // G3: Neraca (semua data, tidak filter periode)
-    const { kasEst: kasEstimate } = calcCashPosition(orders, expenses);
-    const piutang = calcTotalReceivables(orders);
-    const persediaan = products.reduce((s, p) => {
+    // G3: Neraca (semua data, termasuk Saldo Awal & Biaya Tetap dari Pengaturan Usaha)
+    const initialCash = activeTenant?.businessSettings?.initialCash ?? 0;
+    const initialReceivable = activeTenant?.businessSettings?.initialReceivable ?? 0;
+    const initialPayable = activeTenant?.businessSettings?.initialPayable ?? 0;
+    const monthlyFixedCosts = (activeTenant?.businessSettings?.fixedCosts ?? []).reduce(
+      (s, fc) => s + fc.amount,
+      0
+    );
+    const { kasEst: kasEstimate, uangAman } = calcCashPosition(
+      orders,
+      expenses,
+      Date.now(),
+      initialCash,
+      monthlyFixedCosts
+    );
+    const piutang = initialReceivable + calcTotalReceivables(orders);
+    const persediaanProduk = products.reduce((s, p) => {
       const cost = p.avgCost ?? p.buyPrice;
       return s + Math.max(0, p.stock) * cost;
     }, 0);
+    const persediaanStokBahan = rawMaterials.reduce(
+      (s, m) => s + Math.max(0, m.stock) * (m.avgCost || 0),
+      0
+    );
+    const persediaan = persediaanProduk + persediaanStokBahan;
     const totalAset = kasEstimate + piutang + persediaan;
-    const utangUsaha = expenses.filter((e) => !e.isPrive && !e.paid).reduce((s, e) => s + e.amount, 0);
+    const utangUsaha =
+      initialPayable +
+      expenses.filter((e) => !e.isPrive && !e.paid).reduce((s, e) => s + e.amount, 0);
     const ekuitas = totalAset - utangUsaha;
     const isBalanced = Math.abs(totalAset - (utangUsaha + ekuitas)) < 1;
 
-    // G4: Arus Kas
-    const kasmasuk = paidOrders.reduce((s, o) => s + o.subtotal - (o.discount ?? 0) - o.adminFee - o.shippingCost, 0);
+    // G4: Arus Kas (termasuk pembayaran penuh & cicilan DP dalam periode)
+    const kasMasukLunas = paidOrders.reduce(
+      (s, o) => s + Math.max(0, o.subtotal - (o.discount ?? 0) - o.adminFee - o.shippingCost),
+      0
+    );
+    const kasMasukCicilan = orders
+      .filter((o) => !o.voided && o.paymentStatus === "sebagian" && o.payments && o.payments.length > 0)
+      .reduce(
+        (s, o) =>
+          s +
+          (o.payments ?? [])
+            .filter((pay) => inPeriod(pay.date, period))
+            .reduce((ps, pay) => ps + pay.amount, 0),
+        0
+      );
+    const kasmasuk = kasMasukLunas + kasMasukCicilan;
     const kaskeluar = periodExpenses.filter((e) => e.paid).reduce((s, e) => s + e.amount, 0);
     const kasPrive = periodPrive.reduce((s, e) => s + e.amount, 0);
     const saldoBersih = kasmasuk - kaskeluar - kasPrive;
@@ -169,13 +208,17 @@ export default function KeuanganPage() {
     return {
       revenue, totalDiscount, netRevenue, cogs, grossProfit,
       totalSelling, operatingExpense, otherExpense, netProfit, margin,
-      kasEstimate, piutang, persediaan, totalAset, utangUsaha, ekuitas, isBalanced,
+      initialCash, kasEstimate, uangAman, piutang, persediaan, totalAset, utangUsaha, ekuitas, isBalanced,
       kasmasuk, kaskeluar, kasPrive, saldoBersih,
     };
-  }, [orders, expenses, expenseCategories, products, period]);
+  }, [orders, expenses, expenseCategories, products, rawMaterials, activeTenant, period]);
 
   return (
-    <DashboardLayout title="Laporan Keuangan" subtitle="Laba/Rugi · Posisi Keuangan · Arus Kas">
+    <DashboardLayout
+      title="Laporan Keuangan"
+      subtitle="Laba/Rugi · Posisi Keuangan · Arus Kas"
+      requiredModule="laporan_keuangan"
+    >
       {/* Page Intro with Help Tips */}
       <PageIntro
         title="Laporan Keuangan"
@@ -241,12 +284,12 @@ export default function KeuanganPage() {
                 <FinRow label="(-) Diskon & Retur" value={`−${formatRp(data.totalDiscount)}`} indent highlight="neg" />
               )}
               <FinRow label="= Pendapatan Bersih" value={data.netRevenue} bold separator />
-              <FinRow label="(-) HPP (Harga Pokok Penjualan)" value={`−${formatRp(data.cogs)}`} sub="Berdasarkan modal per barang (avg cost)" indent highlight="neg" />
+              <FinRow label="(-) HPP (Harga Pokok Penjualan)" value={data.cogs > 0 ? `−${formatRp(data.cogs)}` : formatRp(0)} sub="Berdasarkan modal per barang (avg cost)" indent highlight="neg" />
               <FinRow label="= Laba Kotor" value={data.grossProfit} bold separator
                 highlight={data.grossProfit >= 0 ? "pos" : "neg"} />
-              <FinRow label="(-) Beban Penjualan" value={`−${formatRp(data.totalSelling)}`}
+              <FinRow label="(-) Beban Penjualan" value={data.totalSelling > 0 ? `−${formatRp(data.totalSelling)}` : formatRp(0)}
                 sub="Potongan marketplace + ongkir + beban penjualan lain" indent highlight="neg" />
-              <FinRow label="(-) Beban Operasional" value={`−${formatRp(data.operatingExpense)}`}
+              <FinRow label="(-) Beban Operasional" value={data.operatingExpense > 0 ? `−${formatRp(data.operatingExpense)}` : formatRp(0)}
                 sub="Gaji, sewa, utilitas, dll." indent highlight="neg" />
               {data.otherExpense > 0 && (
                 <FinRow label="(-) Beban Lain-lain" value={`−${formatRp(data.otherExpense)}`} indent highlight="neg" />
@@ -311,17 +354,29 @@ export default function KeuanganPage() {
               <FinRow label="Total Uang Masuk" value={data.kasmasuk} bold separator highlight="pos" />
 
               <p className="text-xs font-bold text-[hsl(var(--muted-fg))] uppercase tracking-wider mt-4 mb-2">UANG KELUAR</p>
-              <FinRow label="Pengeluaran Operasional (Lunas)" value={`−${formatRp(data.kaskeluar)}`} indent highlight="neg" />
+              <FinRow label="Pengeluaran Operasional (Lunas)" value={data.kaskeluar > 0 ? `−${formatRp(data.kaskeluar)}` : formatRp(0)} indent highlight="neg" />
               {data.kasPrive > 0 && (
                 <FinRow label="Prive (Pengambilan Pribadi Pemilik)" value={`−${formatRp(data.kasPrive)}`} indent highlight="neg" />
               )}
-              <FinRow label="Total Uang Keluar" value={`−${formatRp(data.kaskeluar + data.kasPrive)}`} bold separator highlight="neg" />
+              <FinRow label="Total Uang Keluar" value={(data.kaskeluar + data.kasPrive) > 0 ? `−${formatRp(data.kaskeluar + data.kasPrive)}` : formatRp(0)} bold separator highlight="neg" />
 
-              <div className="mt-4 pt-4 border-t-2 border-[hsl(var(--border))] flex items-center justify-between">
-                <span className="font-bold text-base">Saldo Bersih</span>
-                <span className={`text-xl font-black ${data.saldoBersih >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
-                  {data.saldoBersih >= 0 ? "+" : ""}{formatRp(data.saldoBersih)}
-                </span>
+              <div className="mt-4 pt-4 border-t-2 border-[hsl(var(--border))] space-y-2">
+                <div className="flex items-center justify-between text-xs text-[hsl(var(--muted-fg))]">
+                  <span>Perubahan Kas Periode Ini</span>
+                  <span className={`font-bold ${data.saldoBersih >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                    {data.saldoBersih >= 0 ? "+" : ""}{formatRp(data.saldoBersih)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs text-[hsl(var(--muted-fg))]">
+                  <span>Kas Awal (Modal Awal)</span>
+                  <span className="font-semibold text-[hsl(var(--foreground))]">{formatRp(data.initialCash)}</span>
+                </div>
+                <div className="flex items-center justify-between pt-2 border-t border-[hsl(var(--border))]">
+                  <span className="font-bold text-base">Kas Usaha Tersedia Saat Ini</span>
+                  <span className={`text-xl font-black ${data.kasEstimate >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                    {formatRp(data.kasEstimate)}
+                  </span>
+                </div>
               </div>
             </>
           )}
@@ -335,6 +390,18 @@ export default function KeuanganPage() {
               <Scale className="w-4 h-4 text-blue-500" /> KPI Cepat
             </h3>
             <div className="space-y-2 text-sm">
+              <div className="flex justify-between pb-2 border-b border-[hsl(var(--border))]">
+                <span className="text-[hsl(var(--muted-fg))] font-semibold">Kas Usaha Tersedia</span>
+                <span className={`font-black ${data.kasEstimate > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                  {formatRp(data.kasEstimate)}
+                </span>
+              </div>
+              <div className="flex justify-between pb-2 border-b border-[hsl(var(--border))]">
+                <span className="text-[hsl(var(--muted-fg))]">Batas Aman Diambil</span>
+                <span className="font-bold text-blue-600 dark:text-blue-400">
+                  {formatRp(data.uangAman)}
+                </span>
+              </div>
               <div className="flex justify-between">
                 <span className="text-[hsl(var(--muted-fg))]">Laba Kotor</span>
                 <span className={`font-bold ${data.grossProfit >= 0 ? "text-emerald-600" : "text-red-600"}`}>{formatRp(data.grossProfit)}</span>

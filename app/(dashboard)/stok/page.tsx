@@ -1,134 +1,279 @@
 "use client";
 
+import { useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageIntro } from "@/components/ui/PageIntro";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Hint } from "@/components/ui/Hint";
+import { NumberInput } from "@/components/ui/NumberInput";
 import { usePermission } from "@/hooks/usePermission";
 import { useStore } from "@/lib/store";
 import { formatRp } from "@/lib/finance";
-import { redirect } from "next/navigation";
-import { AlertTriangle, RefreshCw, PackageX, X, Minus, Plus, Package } from "lucide-react";
-import { useState, useMemo } from "react";
-import type { Product } from "@/types";
+import {
+  AlertTriangle,
+  Boxes,
+  Edit2,
+  Package,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { RawMaterial } from "@/types";
+
+const STOCK_UNIT_GROUPS = [
+  {
+    label: "Satuan Hitungan / Umum",
+    options: [
+      { value: "pcs", label: "pcs (buah/biji)" },
+      { value: "pasang", label: "pasang" },
+      { value: "set", label: "set" },
+      { value: "pack", label: "pack / bungkus" },
+      { value: "box", label: "box / dus" },
+      { value: "botol", label: "botol" },
+      { value: "kaleng", label: "kaleng" },
+      { value: "sachet", label: "sachet" },
+      { value: "butir", label: "butir" },
+      { value: "lusin", label: "lusin (12 pcs)" },
+      { value: "kodi", label: "kodi (20 pcs)" },
+    ],
+  },
+  {
+    label: "Satuan Berat",
+    options: [
+      { value: "gram", label: "gram (g)" },
+      { value: "kg", label: "kg" },
+      { value: "ons", label: "ons" },
+    ],
+  },
+  {
+    label: "Satuan Cairan / Volume",
+    options: [
+      { value: "ml", label: "ml / cc" },
+      { value: "liter", label: "liter (L)" },
+    ],
+  },
+  {
+    label: "Satuan Panjang & Bahan",
+    options: [
+      { value: "roll", label: "roll / gulung" },
+      { value: "meter", label: "meter (m)" },
+      { value: "cm", label: "cm" },
+      { value: "yard", label: "yard" },
+      { value: "lembar", label: "lembar" },
+    ],
+  },
+] as const;
+
+const PRESET_UNITS = new Set<string>(
+  STOCK_UNIT_GROUPS.flatMap((g) => g.options.map((o) => o.value))
+);
 
 // ============================================================
-// Helpers: E3 calculations
+// Edit Stock Item Modal
 // ============================================================
 
-function calcDailySales(productId: string, orders: any[], days = 28): number {
-  const since = Date.now() - days * 24 * 60 * 60 * 1000;
-  let total = 0;
-  for (const o of orders) {
-    if (o.voided) continue;
-    if (new Date(o.date).getTime() < since) continue;
-    for (const item of o.items) {
-      if (item.productId === productId) total += item.qty;
-    }
-  }
-  return total / days;
-}
+function EditStockModal({
+  material,
+  onClose,
+}: {
+  material: RawMaterial;
+  onClose: () => void;
+}) {
+  const updateRawMaterial = useStore((s) => s.updateRawMaterial);
+  const initialCategory: "dagang" | "kemasan" =
+    material.category === "kemasan" ? "kemasan" : "dagang";
+  const initialUnit = material.unit || "pcs";
 
-function calcLastSaleDate(productId: string, orders: any[]): string | null {
-  let latest: string | null = null;
-  for (const o of orders) {
-    if (o.voided) continue;
-    for (const item of o.items) {
-      if (item.productId === productId) {
-        if (!latest || o.date > latest) latest = o.date;
-      }
-    }
-  }
-  return latest;
-}
-
-// ============================================================
-// Adjust Stock Modal (E3: catatan wajib)
-// ============================================================
-
-function AdjustStockModal({ product, onClose }: { product: Product; onClose: () => void }) {
-  const adjustStock = useStore((s) => s.adjustStock);
-  const [delta, setDelta] = useState(0);
-  const [note, setNote] = useState("");
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
-  const newStock = product.stock + delta;
+  const [name, setName] = useState(material.name);
+  const [category, setCategory] = useState<"dagang" | "kemasan">(initialCategory);
+  const [unit, setUnit] = useState(initialUnit);
+  const [isCustomUnit, setIsCustomUnit] = useState(!PRESET_UNITS.has(initialUnit));
+  const [stock, setStock] = useState(material.stock);
+  const [minStock, setMinStock] = useState(material.minStock);
+  const [avgCost, setAvgCost] = useState(material.avgCost);
+  const [error, setError] = useState("");
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const errs: Record<string, string> = {};
-    if (delta === 0) errs.delta = "Jumlah penyesuaian tidak boleh 0";
-    if (!note.trim()) errs.note = "Catatan wajib diisi untuk penyesuaian stok";
-    setErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-    adjustStock(product.id, delta, note);
+    if (!name.trim()) {
+      setError("Nama barang / bahan wajib diisi.");
+      return;
+    }
+    if (!unit.trim()) {
+      setError("Satuan wajib diisi.");
+      return;
+    }
+    updateRawMaterial(material.id, {
+      name: name.trim(),
+      category,
+      unit: unit.trim(),
+      stock: Math.max(0, stock),
+      minStock: Math.max(0, minStock),
+      avgCost: Math.max(0, avgCost),
+    });
     onClose();
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-[hsl(var(--card))] rounded-2xl border border-[hsl(var(--border))] shadow-2xl w-full max-w-sm p-6 animate-fade-in">
-        <div className="flex items-center justify-between mb-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="relative bg-[hsl(var(--card))] rounded-2xl border border-[hsl(var(--border))] shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 animate-fade-in"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-4 border-b border-[hsl(var(--border))] pb-3">
           <h2 className="font-bold text-base flex items-center gap-2">
-            <RefreshCw className="w-4 h-4 text-blue-500" /> Sesuaikan Stok
+            <Edit2 className="w-4 h-4 text-blue-500" />
+            Ubah Data Stok
           </h2>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[hsl(var(--muted))] transition-colors">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-[hsl(var(--muted))] transition-colors cursor-pointer"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="card !p-3 mb-4">
-          <p className="text-sm font-semibold">{product.name}</p>
-          <p className="text-xs text-[hsl(var(--muted-fg))] font-mono">{product.sku}</p>
-          <p className="text-xs mt-1">Stok saat ini: <strong className={product.stock < 0 ? "text-red-600" : ""}>{product.stock}</strong></p>
-        </div>
-
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-2">Penyesuaian</label>
-            <div className="flex items-center gap-3">
-              <button type="button" onClick={() => setDelta((d) => d - 1)}
-                className="w-9 h-9 rounded-lg border border-[hsl(var(--border))] flex items-center justify-center hover:bg-red-50 dark:hover:bg-red-950/30 hover:border-red-300 hover:text-red-600 transition-all">
-                <Minus className="w-4 h-4" />
-              </button>
-              <div className="flex-1 text-center">
-                <input type="number" value={delta}
-                  onChange={(e) => setDelta(+e.target.value)}
-                  className={`w-full px-3 py-2 rounded-lg border text-center font-bold text-lg bg-[hsl(var(--background))] focus:outline-none focus:ring-2 ${errors.delta ? "border-red-500 focus:ring-red-500/30" : "border-[hsl(var(--border))] focus:ring-blue-500/30"}`} />
-              </div>
-              <button type="button" onClick={() => setDelta((d) => d + 1)}
-                className="w-9 h-9 rounded-lg border border-[hsl(var(--border))] flex items-center justify-center hover:bg-green-50 dark:hover:bg-green-950/30 hover:border-green-300 hover:text-green-600 transition-all">
-                <Plus className="w-4 h-4" />
-              </button>
+          {error && (
+            <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-600 dark:text-red-300">
+              {error}
             </div>
-            {errors.delta && <p className="text-[11px] text-red-500 mt-0.5 text-center">{errors.delta}</p>}
-            {delta !== 0 && (
-              <p className={`text-xs text-center mt-2 font-semibold ${newStock < 0 ? "text-red-500" : newStock < product.minStock ? "text-amber-500" : "text-emerald-600"}`}>
-                Stok baru: {newStock}
-                {newStock < 0 && " ⚠ akan negatif"}
-              </p>
-            )}
+          )}
+
+          <div>
+            <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">
+              Nama Barang / Bahan / Kemasan *
+            </label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError("");
+              }}
+              className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">
+                Kategori Stok
+              </label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as "dagang" | "kemasan")}
+                className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm cursor-pointer"
+              >
+                <option value="dagang">Stok &amp; Bahan</option>
+                <option value="kemasan">Kemasan</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">
+                Satuan
+              </label>
+              <select
+                value={isCustomUnit ? "__custom__" : unit}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === "__custom__") {
+                    setIsCustomUnit(true);
+                    if (PRESET_UNITS.has(unit)) setUnit("");
+                  } else {
+                    setIsCustomUnit(false);
+                    setUnit(val);
+                  }
+                }}
+                className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm cursor-pointer"
+              >
+                {STOCK_UNIT_GROUPS.map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.options.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+                <optgroup label="Kustom">
+                  <option value="__custom__">Lainnya (ketik sendiri)...</option>
+                </optgroup>
+              </select>
+            </div>
+          </div>
+
+          {isCustomUnit && (
+            <div>
+              <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">
+                Nama Satuan Kustom *
+              </label>
+              <input
+                type="text"
+                value={unit}
+                onChange={(e) => setUnit(e.target.value)}
+                placeholder="Contoh: ikat, ekor, sak, rim"
+                className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">
+                Sisa Stok ({unit || "satuan"})
+              </label>
+              <NumberInput
+                min={0}
+                allowDecimal
+                value={stock}
+                onChange={setStock}
+                className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">
+                Batas Minimum Alert
+              </label>
+              <NumberInput
+                min={0}
+                value={minStock}
+                onChange={setMinStock}
+                className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              />
+            </div>
           </div>
 
           <div>
             <label className="text-xs font-semibold text-[hsl(var(--muted-fg))] block mb-1">
-              Catatan * <span className="font-normal">(wajib diisi)</span>
+              Modal Dasar / {unit || "satuan"} (Rp)
             </label>
-            <input type="text" value={note} onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Stok opname, kerusakan, dll."
-              className={`w-full px-3 py-2 rounded-lg border bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 ${errors.note ? "border-red-500 focus:ring-red-500/30" : "border-[hsl(var(--border))] focus:ring-blue-500/30"}`} />
-            {errors.note && <p className="text-[11px] text-red-500 mt-0.5">{errors.note}</p>}
+            <NumberInput
+              min={0}
+              value={avgCost}
+              onChange={setAvgCost}
+              className="w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            />
           </div>
 
-          <div className="flex gap-3 pt-1">
-            <button type="button" onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl border border-[hsl(var(--border))] text-sm font-semibold">
+          <div className="flex gap-2.5 pt-2 border-t border-[hsl(var(--border))]">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-2.5 rounded-xl border border-[hsl(var(--border))] text-xs font-semibold hover:bg-[hsl(var(--muted))] transition-colors cursor-pointer"
+            >
               Batal
             </button>
-            <button type="submit"
-              className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition-colors">
-              Simpan
+            <button
+              type="submit"
+              className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
+              Simpan Perubahan
             </button>
           </div>
         </form>
@@ -138,236 +283,294 @@ function AdjustStockModal({ product, onClose }: { product: Product; onClose: () 
 }
 
 // ============================================================
-// Main Page (E3)
+// Main Stok Page (2 Categories: Stok & Bahan | Kemasan)
 // ============================================================
 
 export default function StokPage() {
-  const { canView, canManage } = usePermission("stok");
-  const rawProducts = useStore((s) => s.products);
-  const rawOrders = useStore((s) => s.orders);
+  const router = useRouter();
+  const { canManage } = usePermission("stok");
+  const allRawMaterials = useStore((s) => s.rawMaterials);
+  const deleteRawMaterial = useStore((s) => s.deleteRawMaterial);
   const activeTenantId = useStore((s) => s.activeTenantId);
-  const products = useMemo(
-    () => rawProducts.filter((p) => p.tenantId === activeTenantId),
-    [rawProducts, activeTenantId]
+
+  const [categoryFilter, setCategoryFilter] = useState<"all" | "stok_bahan" | "kemasan">("all");
+  const [search, setSearch] = useState("");
+  const [editingMaterial, setEditingMaterial] = useState<RawMaterial | null>(null);
+
+  const materials = useMemo(
+    () => (allRawMaterials ?? []).filter((m) => m.tenantId === activeTenantId),
+    [allRawMaterials, activeTenantId]
   );
-  const orders = useMemo(
-    () => rawOrders.filter((o) => o.tenantId === activeTenantId),
-    [rawOrders, activeTenantId]
+
+  const stokBahanCount = useMemo(
+    () => materials.filter((m) => m.category !== "kemasan").length,
+    [materials]
   );
-  const [adjustTarget, setAdjustTarget] = useState<Product | null>(null);
 
-  if (!canView) redirect("/tidak-ada-akses");
+  const kemasanCount = useMemo(
+    () => materials.filter((m) => m.category === "kemasan").length,
+    [materials]
+  );
 
-  // Pre-compute per product
-  const productMetrics = useMemo(() => {
-    return products.map((p) => {
-      const tracked = p.trackStock !== false;
-      const dailySales = calcDailySales(p.id, orders, 28);
-      const daysLeft = dailySales > 0 ? Math.round(p.stock / dailySales) : null;
-      const restockQty = Math.max(0, Math.round(dailySales * 14) - p.stock);
+  const lowStockCount = useMemo(
+    () => materials.filter((m) => m.stock <= m.minStock).length,
+    [materials]
+  );
 
-      // Dead stock: stok > 0 tapi tidak ada penjualan 60 hari
-      const lastSale = calcLastSaleDate(p.id, orders);
-      const daysSinceLastSale = lastSale
-        ? Math.floor((Date.now() - new Date(lastSale).getTime()) / (1000 * 60 * 60 * 24))
-        : Infinity;
-      const isDeadStock = tracked && p.stock > 0 && daysSinceLastSale >= 60;
+  const totalAssetValue = useMemo(
+    () => materials.reduce((sum, m) => sum + Math.max(0, m.stock) * (m.avgCost || 0), 0),
+    [materials]
+  );
 
-      return { product: p, dailySales, daysLeft, restockQty, isDeadStock, daysSinceLastSale };
+  const filteredMaterials = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return materials.filter((m) => {
+      const isKemasan = m.category === "kemasan";
+      if (categoryFilter === "stok_bahan" && isKemasan) return false;
+      if (categoryFilter === "kemasan" && !isKemasan) return false;
+      if (q && !m.name.toLowerCase().includes(q) && !(m.unit || "").toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
     });
-  }, [products, orders]);
-
-  const lowStock = products.filter((p) => p.trackStock !== false && p.stock <= p.minStock);
-  const negStock = products.filter((p) => p.stock < 0);
-  const deadStock = productMetrics.filter((m) => m.isDeadStock);
+  }, [materials, categoryFilter, search]);
 
   return (
-    <DashboardLayout title="Stok" subtitle="Manajemen & analitik stok semua produk">
+    <DashboardLayout
+      title="Stok"
+      subtitle={`${stokBahanCount} stok & bahan · ${kemasanCount} kemasan`}
+      requiredModule="stok"
+    >
       <div className="space-y-5 animate-fade-in pb-12">
         <PageIntro
-          title="Stok Barang"
-          description="Pantau ketersediaan barang fisik, sisa hari stok aman, dan rekomendasi belanja restock untuk mencegah kehabisan barang."
+          title="Stok & Persediaan"
+          description="Daftar seluruh stok hasil belanja dari menu Pengeluaran, terbagi ke dalam 2 kategori: Stok & Bahan serta Kemasan."
+          badge={`${materials.length} Item Stok`}
           guideTitle="Panduan Manajemen Stok"
           guideSteps={[
-            "Kolom 'Stok' menunjukkan unit barang fisik yang tersedia di toko/gudang.",
-            "Batas 'Min' adalah jumlah minimal persediaan sebelum sistem memberi sinyal peringatan.",
-            "'Cukup Berapa Hari' menghitung estimasi hari hingga stok habis berdasarkan kecepatan penjualan 28 hari terakhir.",
-            "'Saran Restock' menghitung jumlah unit belanja yang disarankan untuk mencukupi operasional 14 hari ke depan.",
-            "Gunakan tombol 'Sesuaikan' untuk mencatat selisih fisik barang (stok opname / barang rusak) dengan catatan wajib.",
+            "Stok otomatis bertambah setiap kali kamu mencatat belanja pada menu Pengeluaran dengan kategori 'Belanja Stok & Bahan' atau 'Kemasan'.",
+            "Gunakan kategori 'Stok & Bahan' untuk barang dagangan/bahan baku, dan 'Kemasan' untuk cup, box, plastik, atau perlengkapan packing.",
+            "Seluruh item di halaman ini dapat langsung dipilih untuk menyusun komposisi produk siap jual di halaman Produk.",
+            "Stok otomatis berkurang saat produk yang menggunakan komponen ini terjual di menu Penjualan.",
           ]}
+          actions={
+            <button
+              type="button"
+              onClick={() => router.push("/pengeluaran")}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold transition-colors shadow-sm cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Belanja Stok di Pengeluaran
+            </button>
+          }
         />
 
-        {/* Empty state if no products */}
-        {products.length === 0 ? (
+        {/* Ringkasan KPI Stok */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="card !p-4">
+            <p className="text-xs text-[hsl(var(--muted-fg))] font-medium">Total Item Tersimpan</p>
+            <p className="text-2xl font-extrabold mt-1">{materials.length}</p>
+            <p className="text-[11px] text-[hsl(var(--muted-fg))] mt-1">
+              {stokBahanCount} Stok &amp; Bahan · {kemasanCount} Kemasan
+            </p>
+          </div>
+          <div className="card !p-4">
+            <p className="text-xs text-[hsl(var(--muted-fg))] font-medium">Total Nilai Aset Stok</p>
+            <p className="text-2xl font-extrabold mt-1 text-emerald-600 dark:text-emerald-400">
+              {formatRp(totalAssetValue)}
+            </p>
+            <p className="text-[11px] text-[hsl(var(--muted-fg))] mt-1">
+              Akumulasi sisa stok × modal dasar per satuan
+            </p>
+          </div>
+          <div className="card !p-4">
+            <p className="text-xs text-[hsl(var(--muted-fg))] font-medium">Perlu Segera Restock</p>
+            <p className={`text-2xl font-extrabold mt-1 ${lowStockCount > 0 ? "text-amber-600 dark:text-amber-400" : "text-[hsl(var(--foreground))]"}`}>
+              {lowStockCount}
+            </p>
+            <p className="text-[11px] text-[hsl(var(--muted-fg))] mt-1">
+              {lowStockCount > 0 ? "Item di bawah batas minimum alert" : "Semua persediaan dalam kondisi aman"}
+            </p>
+          </div>
+        </div>
+
+        {/* Filter 2 Kategori + Pencarian */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            {[
+              { value: "all" as const, label: `Semua (${materials.length})` },
+              { value: "stok_bahan" as const, label: `Stok & Bahan (${stokBahanCount})` },
+              { value: "kemasan" as const, label: `Kemasan (${kemasanCount})` },
+            ].map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setCategoryFilter(tab.value)}
+                className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                  categoryFilter === tab.value
+                    ? tab.value === "kemasan"
+                      ? "border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 shadow-xs"
+                      : "border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 shadow-xs"
+                    : "border-[hsl(var(--border))] bg-[hsl(var(--card))] text-[hsl(var(--muted-fg))] hover:text-[hsl(var(--foreground))]"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-4 h-4 text-[hsl(var(--muted-fg))] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari nama barang / satuan..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            />
+          </div>
+        </div>
+
+        {/* Tabel Stok */}
+        {filteredMaterials.length === 0 ? (
           <EmptyState
-            icon={<Package className="w-7 h-7 text-[hsl(var(--muted-fg))]" />}
-            title="Belum ada data produk untuk dipantau"
-            description="Daftarkan produk Anda terlebih dahulu di menu Produk & Stok untuk melacak persediaan fisik dan rekomendasi belanja."
-            actionLabel="Tambah Produk Baru"
-            onAction={() => {
-              window.location.href = "/produk";
-            }}
+            icon={<Boxes className="w-7 h-7 text-blue-500" />}
+            title={
+              materials.length === 0
+                ? "Belum Ada Stok Tersimpan"
+                : "Tidak Ada Stok yang Cocok"
+            }
+            description={
+              materials.length === 0
+                ? "Stok barang, bahan baku, dan kemasan akan otomatis muncul di sini setiap kali kamu mencatat belanja kategori 'Belanja Stok & Bahan' atau 'Kemasan' di menu Pengeluaran."
+                : "Coba ubah filter kategori atau kata kunci pencarian."
+            }
+            actionLabel={materials.length === 0 ? "Catat Belanja di Pengeluaran" : undefined}
+            onAction={materials.length === 0 ? () => router.push("/pengeluaran") : undefined}
           />
         ) : (
-          <>
-            {/* Alerts */}
-            {negStock.length > 0 && (
-              <div className="flex items-start gap-3 p-4 rounded-xl bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800">
-                <AlertTriangle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold text-red-800 dark:text-red-300 text-sm">Stok negatif — periksa pencatatan</p>
-                  <p className="text-xs text-red-700 dark:text-red-400 mt-0.5">
-                    {negStock.map((p) => `${p.name} (${p.stock})`).join(", ")}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {lowStock.length > 0 && (
-              <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800">
-                <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold text-amber-800 dark:text-amber-300 text-sm">{lowStock.length} produk stok menipis</p>
-                  <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
-                    {lowStock.map((p) => `${p.name} (${p.stock} unit)`).join(", ")}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Summary cards */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {products.slice(0, 4).map((p) => (
-                <div key={p.id} className="card">
-                  <p className="text-xs font-medium text-[hsl(var(--muted-fg))] truncate mb-1">{p.name}</p>
-                  <p className={`text-2xl font-bold ${p.stock < 0 ? "text-red-600" : p.stock <= p.minStock ? "text-amber-500" : ""}`}>{p.stock}</p>
-                  <div className="mt-1 h-1.5 rounded-full bg-[hsl(var(--muted))] overflow-hidden">
-                    <div className={`h-full rounded-full transition-all ${p.stock < 0 ? "bg-red-500" : p.stock <= p.minStock ? "bg-amber-500" : "bg-blue-500"}`}
-                      style={{ width: `${Math.min(100, Math.max(0, (p.stock / (p.minStock * 3)) * 100))}%` }} />
-                  </div>
-                  <p className="text-[10px] text-[hsl(var(--muted-fg))] mt-1">Min: {p.minStock} unit</p>
-                </div>
-              ))}
-            </div>
-
-            {/* Main table */}
-            <div className="card !p-0 overflow-hidden">
-              <div className="px-4 py-3 border-b border-[hsl(var(--border))] flex items-center justify-between">
-                <h3 className="font-semibold text-sm">Semua Produk</h3>
-                {deadStock.length > 0 && (
-                  <span className="flex items-center gap-1 text-xs font-semibold text-slate-500">
-                    <PackageX className="w-3.5 h-3.5" /> {deadStock.length} <Hint term="Dead Stock">dead stock</Hint>
-                  </span>
-                )}
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-[hsl(var(--border))] bg-[hsl(var(--muted))]">
-                      <th className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-[hsl(var(--muted-fg))]">Produk</th>
-                      <th className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-[hsl(var(--muted-fg))]">SKU</th>
-                      <th className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-[hsl(var(--muted-fg))]">Stok</th>
-                      <th className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-[hsl(var(--muted-fg))]">Batas Min</th>
-                      <th className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-[hsl(var(--muted-fg))]">
-                        <Hint term="Cukup Berapa Hari">Cukup Berapa Hari</Hint>
+          <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] overflow-hidden shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-[hsl(var(--border))] bg-[hsl(var(--muted))]/50">
+                    {[
+                      "Nama Barang / Bahan / Kemasan",
+                      "Kategori",
+                      "Satuan",
+                      "Sisa Stok",
+                      "Modal Dasar / Satuan",
+                      "Total Nilai Aset",
+                      "Status",
+                      ...(canManage ? ["Aksi"] : []),
+                    ].map((h) => (
+                      <th
+                        key={h}
+                        className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-[hsl(var(--muted-fg))]"
+                      >
+                        {h}
                       </th>
-                      <th className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-[hsl(var(--muted-fg))]">
-                        <Hint term="Restock">Saran Restock</Hint>
-                      </th>
-                      <th className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-[hsl(var(--muted-fg))]">Status</th>
-                      {canManage && <th className="text-left px-4 py-3 font-semibold text-xs uppercase tracking-wide text-[hsl(var(--muted-fg))]">Aksi</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {productMetrics.map(({ product: p, dailySales, daysLeft, restockQty, isDeadStock }) => {
-                      const tracked = p.trackStock !== false;
-                      const isLow = tracked && p.stock <= p.minStock;
-                      const isNeg = p.stock < 0;
-                      const pct = Math.min(100, Math.max(0, Math.round((p.stock / (p.minStock * 2)) * 100)));
-                      return (
-                        <tr key={p.id}
-                          className={`border-b border-[hsl(var(--border))] hover:bg-[hsl(var(--muted))]/50 transition-colors ${isNeg ? "bg-red-50/30 dark:bg-red-950/10" : ""}`}>
-                          <td className="px-4 py-3 font-medium">
-                            <div className="flex items-center gap-2">
-                              {p.name}
-                              {isDeadStock && (
-                                <span className="flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                                  <PackageX className="w-2.5 h-2.5" /> Dead Stock
-                                </span>
-                              )}
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredMaterials.map((m) => {
+                    const isKemasan = m.category === "kemasan";
+                    const isLow = m.stock <= m.minStock;
+                    const totalAsset = Math.max(0, m.stock) * (m.avgCost || 0);
+                    return (
+                      <tr
+                        key={m.id}
+                        className="border-b border-[hsl(var(--border))] last:border-b-0 hover:bg-[hsl(var(--muted))]/40 transition-colors"
+                      >
+                        <td className="px-4 py-3 font-semibold text-[hsl(var(--foreground))]">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                isKemasan ? "bg-amber-500" : "bg-blue-500"
+                              }`}
+                            />
+                            <span>{m.name}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          {isKemasan ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                              <Boxes className="w-3 h-3" />
+                              Kemasan
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                              <Package className="w-3 h-3" />
+                              Stok &amp; Bahan
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-[hsl(var(--muted-fg))]">
+                          {m.unit || "pcs"}
+                        </td>
+                        <td className="px-4 py-3 font-bold">
+                          {m.stock.toLocaleString()} {m.unit || "pcs"}
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          {formatRp(m.avgCost || 0)} / {m.unit || "pcs"}
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-emerald-600 dark:text-emerald-400">
+                          {formatRp(totalAsset)}
+                        </td>
+                        <td className="px-4 py-3">
+                          {isLow ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              Menipis (≤ {m.minStock})
+                            </span>
+                          ) : (
+                            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                              Aman
+                            </span>
+                          )}
+                        </td>
+                        {canManage && (
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingMaterial(m)}
+                                title="Ubah data stok"
+                                className="p-1.5 rounded-lg border border-[hsl(var(--border))] hover:bg-[hsl(var(--muted))] text-[hsl(var(--muted-fg))] hover:text-blue-600 transition-colors cursor-pointer"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (confirm(`Hapus "${m.name}" dari daftar stok?`)) {
+                                    deleteRawMaterial(m.id);
+                                  }
+                                }}
+                                title="Hapus dari stok"
+                                className="p-1.5 rounded-lg border border-[hsl(var(--border))] hover:bg-red-50 dark:hover:bg-red-950/40 text-[hsl(var(--muted-fg))] hover:text-red-600 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           </td>
-                          <td className="px-4 py-3 font-mono text-xs text-[hsl(var(--muted-fg))]">{p.sku}</td>
-                          <td className="px-4 py-3">
-                            {tracked ? (
-                              <div className="flex items-center gap-3">
-                                <span className={`font-bold text-base w-8 ${isNeg ? "text-red-600" : isLow ? "text-amber-500" : ""}`}>{p.stock}</span>
-                                <div className="flex-1 h-1.5 rounded-full bg-[hsl(var(--muted))] max-w-[70px] overflow-hidden">
-                                  <div className={`h-full rounded-full ${isNeg ? "bg-red-500" : isLow ? "bg-amber-500" : "bg-blue-500"}`} style={{ width: `${pct}%` }} />
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="text-[hsl(var(--muted-fg))] text-xs">—</span>
-                            )}
-                            {isNeg && <p className="text-[10px] text-red-600 font-semibold">Stok negatif — periksa pencatatan</p>}
-                          </td>
-                          <td className="px-4 py-3 text-[hsl(var(--muted-fg))]">{p.minStock}</td>
-
-                          {/* Cukup berapa hari */}
-                          <td className="px-4 py-3">
-                            {!tracked ? <span className="text-[hsl(var(--muted-fg))] text-xs">—</span>
-                              : p.stock <= 0 ? <span className="text-red-500 text-xs font-semibold">Habis</span>
-                              : daysLeft === null ? <span className="text-[hsl(var(--muted-fg))] text-xs">∞</span>
-                              : (
-                                <span className={`font-semibold text-xs ${daysLeft <= 3 ? "text-red-600" : daysLeft <= 7 ? "text-amber-500" : "text-emerald-600"}`}>
-                                  {daysLeft} hari
-                                </span>
-                              )
-                            }
-                          </td>
-
-                          {/* Rekomendasi restock */}
-                          <td className="px-4 py-3">
-                            {!tracked ? <span className="text-[hsl(var(--muted-fg))] text-xs">—</span>
-                              : restockQty === 0 ? <span className="text-emerald-600 text-xs font-semibold">Cukup</span>
-                              : (
-                                <span className="text-xs font-semibold text-blue-600 dark:text-blue-400">
-                                  +{restockQty} unit
-                                </span>
-                              )
-                            }
-                          </td>
-
-                          <td className="px-4 py-3">
-                            {!tracked ? <span className="text-[hsl(var(--muted-fg))] text-xs">No Track</span>
-                              : isNeg ? <span className="flex items-center gap-1 text-[11px] font-semibold text-red-600"><AlertTriangle className="w-3 h-3" /> Negatif</span>
-                              : isLow ? <span className="flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400"><AlertTriangle className="w-3 h-3" /> Menipis</span>
-                              : isDeadStock ? <span className="text-[11px] font-semibold text-slate-500">Dead Stock</span>
-                              : <span className="text-[11px] text-emerald-600 font-semibold">Aman</span>
-                            }
-                          </td>
-
-                          {canManage && (
-                            <td className="px-4 py-3">
-                              <button onClick={() => setAdjustTarget(p)}
-                                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold hover:bg-[hsl(var(--muted))] transition-colors">
-                                <RefreshCw className="w-3 h-3" /> Sesuaikan
-                              </button>
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          </>
+          </div>
         )}
       </div>
 
-      {adjustTarget && (
-        <AdjustStockModal product={adjustTarget} onClose={() => setAdjustTarget(null)} />
+      {editingMaterial && (
+        <EditStockModal
+          material={editingMaterial}
+          onClose={() => setEditingMaterial(null)}
+        />
       )}
     </DashboardLayout>
   );

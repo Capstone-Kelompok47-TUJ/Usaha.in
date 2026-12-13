@@ -22,6 +22,8 @@ export function AlertPanel({ now }: { now: number }) {
   const rawProducts = useStore((s) => s.products);
   const rawOrders = useStore((s) => s.orders);
   const rawExpenses = useStore((s) => s.expenses);
+  const getActiveTenant = useStore((s) => s.getActiveTenant);
+  const activeTenant = getActiveTenant();
   const activeTenantId = useStore((s) => s.activeTenantId);
   const expenseCategories = useStore((s) => s.expenseCategories);
   const budgets = useStore((s) => s.budgets);
@@ -167,7 +169,8 @@ export function AlertPanel({ now }: { now: number }) {
     }
 
     // 6. Evaluasi Skor Kesehatan Usaha (jika Kritis <60)
-    const health = calcHealthScore(orders, expenses, products, expenseCategories, now);
+    const initialCash = activeTenant?.businessSettings?.initialCash ?? 0;
+    const health = calcHealthScore(orders, expenses, products, expenseCategories, now, initialCash);
     if (health.hasData && health.total < 60) {
       result.push({
         id: "low-health-score",
@@ -194,7 +197,7 @@ export function AlertPanel({ now }: { now: number }) {
     }
 
     return result.sort((a, b) => a.priority - b.priority);
-  }, [products, orders, expenses, expenseCategories, budgets, now]);
+  }, [products, orders, expenses, expenseCategories, budgets, activeTenant, now]);
 
   if (alerts.length === 0) return null;
 
