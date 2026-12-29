@@ -9,9 +9,10 @@ import { usePermission } from "@/hooks/usePermission";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useStore } from "@/lib/store";
 import { formatRp, formatDate, calcCashPosition } from "@/lib/finance";
+import { findUnitFamily } from "@/lib/units";
 import { redirect } from "next/navigation";
 import { useState, useMemo } from "react";
-import type { ExpenseItem } from "@/types";
+import type { ExpenseItem, Product, RawMaterial } from "@/types";
 import {
   Plus, X, AlertTriangle, CheckCircle2, Clock,
   TrendingDown, Wallet, CreditCard, Crown, Package, Boxes,
@@ -105,6 +106,87 @@ function BudgetIndicator({ used, limit }: { used: number; limit: number }) {
           <AlertTriangle className="w-3 h-3" /> Melebihi batas anggaran
         </p>
       )}
+    </div>
+  );
+}
+
+const BULK_PACKAGING_UNITS = new Set([
+  "pack", "box", "botol", "kaleng", "sachet", "roll",
+  "dus", "karton", "sak", "ikat", "tabung", "jerigen",
+]);
+
+/**
+ * Cek kecocokan satuan beli stok dengan stok/resep produk yang ada,
+ * serta ingatkan jika user memilih satuan kemasan curah (pack/box/roll/dll).
+ */
+function getStockUnitWarning(params: {
+  itemName?: string;
+  unit?: string;
+  isKemasan: boolean;
+  rawMaterials: RawMaterial[];
+  products: Product[];
+}): string | null {
+  const cleanUnit = (params.unit ?? "").trim();
+  const unitKey = cleanUnit.toLowerCase();
+  if (!unitKey) return null;
+
+  const cleanName = (params.itemName ?? "").trim().toLowerCase();
+  if (cleanName) {
+    const matchedMat = params.rawMaterials.find((m) =>
+      params.isKemasan
+        ? m.category === "kemasan" && m.name.trim().toLowerCase() === cleanName
+        : m.category !== "kemasan" && m.name.trim().toLowerCase() === cleanName
+    );
+
+    if (matchedMat) {
+      const existingUnit = (matchedMat.unit ?? "").trim();
+      if (existingUnit && existingUnit.toLowerCase() !== unitKey) {
+        return `Stok "${matchedMat.name}" sudah tercatat dengan satuan "${existingUnit}". Gunakan satuan yang sama agar total stok dan modal rata-rata tidak tercampur.`;
+      }
+
+      for (const prod of params.products) {
+        const recipeItem = prod.recipe?.find((r) => r.materialId === matchedMat.id);
+        if (!recipeItem) continue;
+        const recipeUnit = (recipeItem.unit ?? "").trim();
+        const selectedFamily = findUnitFamily(cleanUnit);
+        const recipeFamily = findUnitFamily(recipeUnit);
+        const compatible =
+          recipeUnit.toLowerCase() === unitKey ||
+          (selectedFamily !== null && recipeFamily !== null && selectedFamily.id === recipeFamily.id);
+        if (!compatible) {
+          return `Produk "${prod.name}" memakai bahan ini dalam satuan "${recipeUnit}". Pilih satuan yang sama atau kompatibel saat pembuatan produk.`;
+        }
+      }
+    }
+  }
+
+  if (BULK_PACKAGING_UNITS.has(unitKey) || (!findUnitFamily(cleanUnit) && unitKey !== "lembar")) {
+    return `Pastikan satuan "${cleanUnit}" memang akan dipakai saat pembuatan produk. Jika di resep nanti memakai pcs/gram/ml, ubah Satuan ke pcs/gram/ml dan isi jumlah isinya di kolom Isi / Kemasan.`;
+  }
+
+  return null;
+}
+
+function StockUnitWarningBanner() {
+  return (
+    <div
+      role="note"
+      className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs flex items-start gap-2"
+    >
+      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+      <p className="leading-relaxed">
+        <strong>Perhatian Satuan:</strong> Pilih <strong>satuan yang akan dipakai saat pembuatan produk</strong> (mis. <span className="font-mono font-semibold">gram</span>/<span className="font-mono font-semibold">kg</span>, <span className="font-mono font-semibold">ml</span>/<span className="font-mono font-semibold">liter</span>, atau <span className="font-mono font-semibold">pcs</span>). Jika beli per pack/dus/ikat, isi jumlah kemasannya di <strong>Jumlah Beli</strong>, jumlah isinya di <strong>Isi / Kemasan</strong>, lalu pilih satuan ecerannya.
+      </p>
+    </div>
+  );
+}
+
+function ItemUnitWarning({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-[11px] flex items-start gap-1.5">
+      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
+      <span className="leading-snug">{message}</span>
     </div>
   );
 }
@@ -505,6 +587,7 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
           {/* Items stok jika kategori stock-related */}
           {isStockRelated && !isPrive && (
             <div className="space-y-3">
+              <StockUnitWarningBanner />
               {/* JIKA KATEGORI KEMASAN: Tampilkan Langsung Form Kemasan & Packing */}
               {isKemasanCategory ? (
                 <div>
@@ -529,6 +612,13 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                         if (item.kind !== "kemasan") return null;
                         const totalUnits = (item.packageQty || 0) * (item.packageUnitSize || 0);
                         const unitCost = totalUnits > 0 && (item.totalCost ?? 0) > 0 ? Math.round((item.totalCost ?? 0) / totalUnits) : 0;
+                        const unitWarning = getStockUnitWarning({
+                          itemName: item.productName,
+                          unit: item.unit || "pcs",
+                          isKemasan: true,
+                          rawMaterials,
+                          products,
+                        });
                         return (
                           <div key={idx} className="p-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted))]/20 space-y-2">
                             <div className="flex items-center gap-2">
@@ -629,6 +719,8 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                               />
                             </div>
 
+                            <ItemUnitWarning message={unitWarning} />
+
                             <div className="flex items-center justify-between text-xs pt-1 border-t border-[hsl(var(--border))]/50">
                               <span className="text-[11px] text-[hsl(var(--muted-fg))]">
                                 Total Stok: <strong className="text-[hsl(var(--foreground))]">{totalUnits.toLocaleString()} {item.unit || "pcs"}</strong>
@@ -674,6 +766,13 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                         const unitCost = totalUnits > 0 && (item.totalCost ?? 0) > 0 ? Math.round((item.totalCost ?? 0) / totalUnits) : 0;
                         const isCustom = Boolean(item.isCustomUnit) || (Boolean(item.unit) && !PRESET_STOCK_UNITS.has(item.unit ?? ""));
                         const displayUnit = item.unit?.trim() || "satuan";
+                        const unitWarning = getStockUnitWarning({
+                          itemName: item.productName,
+                          unit: item.unit || "pcs",
+                          isKemasan: false,
+                          rawMaterials,
+                          products,
+                        });
 
                         return (
                           <div key={idx} className="p-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted))]/20 space-y-2.5">
@@ -838,6 +937,8 @@ function AddExpenseModal({ onClose, isPrive = false }: { onClose: () => void; is
                                 className="w-full px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-xs"
                               />
                             </div>
+
+                            <ItemUnitWarning message={unitWarning} />
 
                             <div className="flex items-center justify-between text-xs pt-1 border-t border-[hsl(var(--border))]/50">
                               <span className="text-[11px] text-[hsl(var(--muted-fg))]">
